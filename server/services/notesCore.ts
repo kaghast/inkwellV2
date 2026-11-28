@@ -6,6 +6,7 @@ import { eq, and, desc } from "drizzle-orm";
 import type { DriveFileRef } from "../../src/db/schema";
 import { db, tags, people, reminders, noteVersions } from "../../src/db/index";
 import { periodStart, type NotePeriod } from "../../src/lib/period";
+import { blokToPlainText, isBlokContent, parseBlokContent } from "../../src/lib/blokContent";
 
 export function genId(prefix: string): string {
   // Cryptographically random IDs: some IDs (e.g. file IDs) act as unguessable URLs.
@@ -20,8 +21,10 @@ export const MENTION_RE = /(?<!\S)@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?!\
 export const REMINDER_RE = /```reminder\s*\n([^\n]+)\n([\s\S]*?)\n?```/gi;
 
 export function extractTags(content: string): string[] {
-  // Strip fenced code blocks before extracting tags
-  const cleanContent = (content || "").replace(/```[\s\S]*?```/g, "");
+  // Strip fenced code blocks (or extract plain text from Blok JSON excluding code blocks)
+  const cleanContent = isBlokContent(content)
+    ? blokToPlainText(content, { includeCode: false })
+    : (content || "").replace(/```[\s\S]*?```/g, "");
   const extracted: string[] = [];
   const re = new RegExp(TAG_RE.source, "gu");
   let m;
@@ -33,8 +36,10 @@ export function extractTags(content: string): string[] {
 }
 
 export function extractPeople(content: string): string[] {
-  // Strip fenced code blocks before extracting people
-  const cleanContent = (content || "").replace(/```[\s\S]*?```/g, "");
+  // Strip fenced code blocks (or extract plain text from Blok JSON excluding code blocks)
+  const cleanContent = isBlokContent(content)
+    ? blokToPlainText(content, { includeCode: false })
+    : (content || "").replace(/```[\s\S]*?```/g, "");
   const extracted: string[] = [];
   const re = new RegExp(MENTION_RE.source, "gu");
   let m;
@@ -47,6 +52,26 @@ export function extractPeople(content: string): string[] {
 
 export function extractReminders(content: string): Array<{ at: string; text: string }> {
   const out: Array<{ at: string; text: string }> = [];
+  const doc = parseBlokContent(content);
+  if (doc) {
+    for (const b of doc.blocks) {
+      const d: any = b.data || {};
+      if (b.type === "reminder" && typeof d.at === "string") {
+        const dt = new Date(d.at.trim());
+        if (!isNaN(dt.getTime())) {
+          out.push({ at: dt.toISOString(), text: String(d.text || "").trim() || "Hatırlatma" });
+        }
+      } else if (b.type === "code" && String(d.language || "").toLowerCase() === "reminder" && typeof d.code === "string") {
+        const lines = d.code.trim().split(/\r?\n/);
+        const dt = new Date((lines[0] || "").trim());
+        if (!isNaN(dt.getTime())) {
+          out.push({ at: dt.toISOString(), text: lines.slice(1).join("\n").trim() || "Hatırlatma" });
+        }
+      }
+    }
+    return out;
+  }
+
   const re = new RegExp(REMINDER_RE.source, "gi");
   let m;
   while ((m = re.exec(content || "")) !== null) {
@@ -227,12 +252,22 @@ export function extractNoteDates(note: { date?: string | null; content?: string 
     dates.add(note.date.slice(0, 10));
   }
   if (note.content) {
-    const matches = note.content.matchAll(/<!--\s*comment:id=[^,]+,(?:author=[^,]+,)?date=([^,>]+)/gi);
-    for (const match of matches) {
-      if (match[1]) {
-        const d = match[1].trim().slice(0, 10);
-        if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
-          dates.add(d);
+    const doc = parseBlokContent(note.content);
+    if (doc && Array.isArray(doc.inkwellComments)) {
+      for (const c of doc.inkwellComments) {
+        if (c.createdAt) {
+          const d = c.createdAt.trim().slice(0, 10);
+          if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) dates.add(d);
+        }
+      }
+    } else {
+      const matches = note.content.matchAll(/<!--\s*comment:id=[^,]+,(?:author=[^,]+,)?date=([^,>]+)/gi);
+      for (const match of matches) {
+        if (match[1]) {
+          const d = match[1].trim().slice(0, 10);
+          if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+            dates.add(d);
+          }
         }
       }
     }

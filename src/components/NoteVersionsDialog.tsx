@@ -23,6 +23,7 @@ import api from "@/lib/api";
 import { Note, NoteVersion } from "@/types";
 import MarkdownView from "@/components/MarkdownView";
 import { toast } from "sonner";
+import { blokToPlainText } from "@/lib/blokContent";
 
 interface Props {
   open: boolean;
@@ -138,7 +139,8 @@ export default function NoteVersionsDialog({
                   minute: "2-digit",
                 });
 
-                const words = ver.content ? ver.content.trim().split(/\s+/).length : 0;
+                const plainVer = blokToPlainText(ver.content || "").trim();
+                const words = plainVer ? plainVer.split(/\s+/).length : 0;
 
                 return (
                   <button

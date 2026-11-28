@@ -15,6 +15,7 @@ import { DriveFilesField } from "@/components/drive/DriveFiles";
 import PeriodPicker from "@/components/PeriodPicker";
 import type { NotePeriod } from "@/lib/period";
 import { rememberRecentAreas } from "@/lib/areas";
+import { appendTextToBlokContent, blokToPlainText, hasBlokContent } from "@/lib/blokContent";
 
 interface Props {
   defaultDate: string;
@@ -101,7 +102,7 @@ export default function NoteComposer({
   };
 
   async function save() {
-    if (!content.trim() && !title.trim()) {
+    if (!hasBlokContent(content) && !title.trim()) {
       toast.error("Boş not kaydedilemez");
       return;
     }
@@ -171,18 +172,19 @@ export default function NoteComposer({
 
       if (!itemName) return;
 
+      const plainLower = blokToPlainText(content).toLowerCase();
       if (itemType === "tag") {
         const tagName = String(itemName).replace(/^#/, "").trim().toLowerCase();
         const tagStr = `#${tagName}`;
-        if (!content.toLowerCase().includes(tagStr)) {
-          setContent((prev) => (prev ? `${prev}\n${tagStr}` : tagStr));
+        if (!plainLower.includes(tagStr)) {
+          setContent((prev) => appendTextToBlokContent(prev, tagStr));
         }
         toast.success(`"#${tagName}" etiketi eklendi`);
       } else if (itemType === "person") {
         const personName = String(itemName).replace(/^@/, "").trim().toLowerCase();
         const personStr = `@${personName}`;
-        if (!content.toLowerCase().includes(personStr)) {
-          setContent((prev) => (prev ? `${prev}\n${personStr}` : personStr));
+        if (!plainLower.includes(personStr)) {
+          setContent((prev) => appendTextToBlokContent(prev, personStr));
         }
         toast.success(`"@${personName}" kişi bilgisi eklendi`);
       } else if (itemType === "location") {
@@ -190,17 +192,17 @@ export default function NoteComposer({
         const locName = payload.name || payload.label || "Konum";
         setLocationId(locId);
         const locTag = `📍 ${locName}`;
-        if (!content.includes(locTag)) {
-          setContent((prev) => (prev ? `${prev}\n${locTag}` : locTag));
+        if (!blokToPlainText(content).includes(locTag)) {
+          setContent((prev) => appendTextToBlokContent(prev, locTag));
         }
         toast.success(`"${locName}" konumu eklendi`);
       } else if (itemType === "sticker") {
         const stickerContent = payload.content || itemName;
-        setContent((prev) => (prev ? `${prev} ${stickerContent}` : stickerContent));
+        setContent((prev) => appendTextToBlokContent(prev, String(stickerContent)));
         toast.success(`"${stickerContent}" sticker/emoji eklendi`);
       } else if (itemType === "phrase") {
         const phraseText = payload.phrase || payload.content || itemName;
-        setContent((prev) => (prev ? `${prev}\n${phraseText}` : phraseText));
+        setContent((prev) => appendTextToBlokContent(prev, String(phraseText)));
         toast.success(`"${itemName}" cümlesi eklendi`);
       }
     } catch (err) {

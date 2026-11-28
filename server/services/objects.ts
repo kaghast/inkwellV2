@@ -13,6 +13,9 @@ import { resolveTargetSpace, AccessError } from "./workspaces";
 import { syncWikilinkRelations } from "./relations";
 import { recordEvent } from "./analytics";
 import { scheduleEmbedding } from "./embeddings";
+import { appendTextToBlokContent, ensureBlokJson } from "../../src/lib/blokContent";
+
+const RAW_CONTENT_MODES = new Set(["drawing", "outline", "mindmap"]);
 
 export interface NewObjectInput {
   title: string;
@@ -40,7 +43,10 @@ export async function assignableTypeIds(userId: string): Promise<Set<string>> {
 }
 
 export async function createObject(userId: string, input: NewObjectInput) {
-  const content = input.content || "";
+  const customFields = { ...(input.custom_fields || {}) };
+  const rawContent = input.content || "";
+  const isRawMode = typeof customFields.content_mode === "string" && RAW_CONTENT_MODES.has(customFields.content_mode);
+  const content = rawContent && !isRawMode ? await ensureBlokJson(rawContent) : rawContent;
   const title = (input.title || "").trim().slice(0, 300);
   const tagsArr = extractTags(content);
   const peopleArr = extractPeople(content);
@@ -49,7 +55,6 @@ export async function createObject(userId: string, input: NewObjectInput) {
 
   let typeId = input.note_type_id && input.note_type_id !== PLAIN_TYPE_ID && input.note_type_id !== "default" ? input.note_type_id : null;
   if (typeId && !(await assignableTypeIds(userId)).has(typeId)) throw new AccessError(400, "Geçersiz nesne tipi");
-  const customFields = { ...(input.custom_fields || {}) };
   if (typeId === CARD_TYPE_ID && !customFields.kanban_column) customFields.kanban_column = "todo";
 
   const target = await resolveTargetSpace(userId, input.space_id);
@@ -117,7 +122,7 @@ export function serializeObjectSummary(n: typeof notes.$inferSelect) {
 
 /**
  * Append generated text (AI action results) to an object as a new version.
- * Inserted before the embedded comments block so comments stay last.
+ * Works natively on both Blok JSON documents and legacy Markdown.
  */
 export async function appendToObject(userId: string, idOrSlug: string, text: string, summary: string) {
   const addition = text.trim();
@@ -125,12 +130,7 @@ export async function appendToObject(userId: string, idOrSlug: string, text: str
   return rewriteObjectContent(
     userId,
     idOrSlug,
-    (old) => {
-      const marker = old.search(/<!--\s*inkwell:comments:start\s*-->/i);
-      return marker >= 0
-        ? `${old.slice(0, marker).trimEnd()}\n\n${addition}\n\n${old.slice(marker)}`
-        : `${old.trimEnd()}${old.trim() ? "\n\n" : ""}${addition}`;
-    },
+    (old) => appendTextToBlokContent(old, addition),
     summary
   );
 }

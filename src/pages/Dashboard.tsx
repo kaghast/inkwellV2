@@ -13,6 +13,8 @@ import { periodLabel, periodStart, shiftPeriod, type NotePeriod } from "@/lib/pe
 import SearchBar, { FilterChip } from "@/components/SearchBar";
 import { FilterProvider, FilterType, FilterContextValue } from "@/contexts/FilterContext";
 import { useSettings, NoteDefaultFilter } from "@/contexts/SettingsContext";
+import { countTasks } from "@/lib/tasks";
+import { parseBlokContent } from "@/lib/blokContent";
 import {
   Search,
   Hash,
@@ -351,15 +353,20 @@ export default function Dashboard({ mode }: Props) {
     return notes.filter((n) => {
       const content = n.content || "";
       if (filter === "incomplete_tasks") {
-        return /(^|\n)\s*- \[ \]/m.test(content);
+        const counts = countTasks(content);
+        return counts.total > counts.done;
       }
       if (filter === "completed_tasks") {
-        return /(^|\n)\s*- \[[xX]\]/m.test(content);
+        return countTasks(content).done > 0;
       }
       if (filter === "with_reminders") {
+        const doc = parseBlokContent(content);
+        if (doc) return doc.blocks.some((b) => b.type === "reminder");
         return content.includes("```reminder");
       }
       if (filter === "with_images") {
+        const doc = parseBlokContent(content);
+        if (doc) return doc.blocks.some((b) => b.type === "image");
         return /!\[[^\]]*\]\([^)]+\)/.test(content);
       }
       if (filter === "pinned_only") {

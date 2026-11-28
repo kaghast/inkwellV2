@@ -11,6 +11,18 @@ import { buildCaptureContent } from "../server/services/captureContent";
 import { openTasks } from "../server/services/dayTasks";
 import { SYSTEM_OBJECT_TYPES, SYSTEM_RELATION_TYPES } from "../src/lib/objectTypes";
 import { toggleTaskInMarkdown } from "../src/lib/tasks";
+import {
+  isBlokContent,
+  parseBlokContent,
+  serializeBlokContent,
+  markdownToBlokData,
+  markdownToBlokDataSync,
+  blokToPlainText,
+  blokToMarkdown,
+  appendTextToBlokContent,
+} from "../src/lib/blokContent";
+import { extractCommentsFromContent, embedCommentsIntoContent } from "../src/lib/comments";
+import { splitIntoUnits, joinUnits } from "../src/lib/noteSplitMerge";
 import { makeZip } from "./zipFixture";
 
 const ctx = {
@@ -735,6 +747,7 @@ describe("iyzico client", () => {
 import {
   cleanEnv,
   resolveGoogleRedirectUri,
+  dedupeOAuthExchange,
   formatGoogleOAuthError,
   verifyFirebaseIdToken,
 } from "../server/services/googleAuth";
@@ -792,5 +805,180 @@ describe("google auth helpers", () => {
     await assert.rejects(() => verifyFirebaseIdToken("short", "demo-proj"));
     await assert.rejects(() => verifyFirebaseIdToken("not.a.valid.jwt.at.all." + "x".repeat(50), "demo-proj"));
   });
+
+  test("dedupeOAuthExchange executes once for concurrent or repeated callback hits with the same code+state", async () => {
+    let calls = 0;
+    const run = () =>
+      dedupeOAuthExchange("google_login", "code_abc_123", "state_xyz_1", async () => {
+        calls++;
+        await new Promise((r) => setTimeout(r, 15));
+        return { email: "user@example.com" };
+      });
+
+    // Simulate Chrome SW navigation preload + real navigation hitting callback simultaneously
+    const [r1, r2] = await Promise.all([run(), run()]);
+    // And a quick follow-up within TTL
+    const r3 = await run();
+
+    assert.equal(calls, 1);
+    assert.deepEqual(r1, { email: "user@example.com" });
+    assert.deepEqual(r2, { email: "user@example.com" });
+    assert.deepEqual(r3, { email: "user@example.com" });
+
+    // Different state must not share the cache entry
+    const rOther = await dedupeOAuthExchange("google_login", "code_abc_123", "state_other", async () => {
+      calls++;
+      return { email: "other@example.com" };
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual(rOther, { email: "other@example.com" });
+
+    // Failed exchanges are evicted so retries work
+    let failCalls = 0;
+    await assert.rejects(() =>
+      dedupeOAuthExchange("google_login", "code_fail", "state_fail", async () => {
+        failCalls++;
+        throw new Error("transient network error");
+      })
+    );
+    const recovered = await dedupeOAuthExchange("google_login", "code_fail", "state_fail", async () => {
+      failCalls++;
+      return { email: "recovered@example.com" };
+    });
+    assert.equal(failCalls, 2);
+    assert.deepEqual(recovered, { email: "recovered@example.com" });
+  });
 });
+
+describe("Blok JSON editor content & Markdown migration", () => {
+  const sampleMarkdown = [
+    "# Günlük Plan",
+    "",
+    "Merhaba **Dünya** ve [[Proje Atlas|Atlas]] #iş @ayse",
+    "",
+    "- [ ] ! Raporu bitir #acil",
+    "- [x] Kahve al",
+    "- [>] Toplantıyı ertele",
+    "- [o] Akşam yemeği",
+    "",
+    "> İlham verici alıntı",
+    "",
+    "```reminder",
+    "2026-12-01T09:30",
+    "Sunumu gönder",
+    "```",
+    "",
+    "```timeslot",
+    "start: 10:00",
+    "end: 11:30",
+    "title: Derin Çalışma",
+    "```",
+    "",
+    "```js",
+    "const hidden = '#notatag [[NotALink]]';",
+    "```",
+    "",
+    "| Ad | Durum |",
+    "| --- | --- |",
+    "| Görev 1 | Tamam |",
+    "",
+    "<!-- inkwell:comments:start -->",
+    "<!-- comment:id=c1,author=Ali,date=2026-11-20T10:00:00Z -->",
+    "Harika not!",
+    "<!-- inkwell:comments:end -->",
+  ].join("\n");
+
+  test("markdownToBlokData converts full Inkwell Markdown into Blok OutputData JSON", async () => {
+    const doc = await markdownToBlokData(sampleMarkdown);
+    const json = serializeBlokContent(doc);
+    assert.equal(isBlokContent(json), true);
+
+    const parsed = parseBlokContent(json);
+    assert.ok(parsed);
+    assert.equal(parsed.blocks.some((b) => b.type === "header"), true);
+    assert.equal(parsed.blocks.some((b) => b.type === "list" && (b.data as any).style === "checklist"), true);
+    assert.equal(parsed.blocks.some((b) => b.type === "quote"), true);
+    assert.equal(parsed.blocks.some((b) => b.type === "reminder"), true);
+    assert.equal(parsed.blocks.some((b) => b.type === "timeslot"), true);
+    assert.equal(parsed.blocks.some((b) => b.type === "code"), true);
+    assert.equal(parsed.blocks.some((b) => b.type === "table"), true);
+
+    // Embedded comments migrated to inkwellComments and extracted cleanly
+    const { mainContent, comments } = extractCommentsFromContent(json);
+    assert.equal(comments.length, 1);
+    assert.equal(comments[0].author, "Ali");
+    assert.equal(comments[0].content, "Harika not!");
+    assert.equal(isBlokContent(mainContent), true);
+
+    const reEmbedded = embedCommentsIntoContent(mainContent, comments);
+    assert.equal(extractCommentsFromContent(reEmbedded).comments.length, 1);
+
+    // Wikilinks ignore code blocks
+    assert.deepEqual(extractWikilinkTargets(json), ["Proje Atlas"]);
+
+    // Plain text & Markdown round-trip keep readable text and unescaped wikilinks
+    const plain = blokToPlainText(json);
+    assert.match(plain, /Günlük Plan/);
+    assert.match(plain, /Proje Atlas/);
+    assert.match(plain, /#iş/);
+    assert.match(plain, /@ayse/);
+    assert.doesNotMatch(plain, /#notatag/);
+    const mdBack = blokToMarkdown(json);
+    assert.match(mdBack, /\[\[Proje Atlas\|Atlas\]\]/);
+  });
+
+  test("tasks, bullets, log insertion, and split/merge work natively on Blok JSON", () => {
+    const json = serializeBlokContent(markdownToBlokDataSync(sampleMarkdown));
+
+    // countTasks & listBullets
+    const counts = countTasks(json);
+    assert.equal(counts.total, 2);
+    assert.equal(counts.done, 1);
+
+    const bullets = listBullets(json);
+    assert.equal(bullets.length, 4);
+    assert.equal(bullets[0].kind, "task");
+    assert.equal(bullets[0].state, "open");
+    assert.equal(bullets[0].signifier, "priority");
+    assert.equal(bullets[1].state, "done");
+    assert.equal(bullets[2].state, "migrated");
+    assert.equal(bullets[3].kind, "event");
+
+    // Toggle first task -> done
+    const toggled = toggleTaskInMarkdown(json, 0, true);
+    assert.ok(toggled && isBlokContent(toggled));
+    assert.equal(countTasks(toggled).done, 2);
+
+    // Set state to scheduled
+    const scheduled = setTaskStateInMarkdown(json, 0, "scheduled");
+    assert.ok(scheduled && isBlokContent(scheduled));
+    assert.equal(listBullets(scheduled)[0].state, "scheduled");
+
+    // Close task as migrated
+    const migrated = closeTaskInMarkdown(json, 0, "migrated");
+    assert.ok(migrated && isBlokContent(migrated.content));
+    assert.equal(migrated.entry, "! Raporu bitir #acil");
+
+    // Insert new rapid-log bullet
+    const logged = insertLogLine(json, "- [ ] Yeni görev #test");
+    assert.equal(isBlokContent(logged), true);
+    assert.equal(countTasks(logged).total, 3);
+
+    // Append text via drag-and-drop helper
+    const appended = appendTextToBlokContent(json, "#yeni");
+    assert.equal(isBlokContent(appended), true);
+    assert.match(blokToPlainText(appended), /#yeni/);
+
+    // Split & rejoin Blok JSON note preserves valid Blok JSON and keeps table cells grouped
+    const units = splitIntoUnits(json);
+    assert.ok(units.length >= 4);
+    const left = joinUnits(units.slice(0, 2));
+    const right = joinUnits(units.slice(2));
+    assert.equal(isBlokContent(left), true);
+    assert.equal(isBlokContent(right), true);
+    assert.ok(blokToPlainText(left).includes("Günlük Plan"));
+    assert.ok(blokToPlainText(right).includes("Tamam"));
+  });
+});
+
 

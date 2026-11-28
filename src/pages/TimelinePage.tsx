@@ -4,6 +4,7 @@ import api from "@/lib/api";
 import type { Note, LocationItem, Category, NoteType } from "@/types";
 import AppMenubar from "@/components/AppMenubar";
 import { formatDateKey, getISOWeekNumber, formatDisplayDatetime, toDateTimeLocal } from "@/lib/datetime";
+import { blokToPlainText } from "@/lib/blokContent";
 import {
   CalendarRange,
   Calendar as CalendarIcon,
@@ -150,7 +151,7 @@ export default function TimelinePage() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchesTitle = note.title.toLowerCase().includes(q);
-        const matchesContent = note.content.toLowerCase().includes(q);
+        const matchesContent = blokToPlainText(note.content || "").toLowerCase().includes(q);
         const matchesTag = note.tags.some((t) => t.toLowerCase().includes(q));
         const matchesPerson = note.people.some((p) => p.toLowerCase().includes(q));
         if (!matchesTitle && !matchesContent && !matchesTag && !matchesPerson) return;
@@ -684,11 +685,17 @@ export default function TimelinePage() {
                         </div>
 
                         {/* Note Snippet */}
-                        {note.content && (
-                          <p className="text-[11px] text-muted-foreground line-clamp-2 font-serif leading-relaxed mb-2">
-                            {note.content.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$1")}
-                          </p>
-                        )}
+                        {(() => {
+                          const snippet = blokToPlainText(note.content || "", { includeCode: false })
+                            .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$1")
+                            .trim();
+                          if (!snippet) return null;
+                          return (
+                            <p className="text-[11px] text-muted-foreground line-clamp-2 font-serif leading-relaxed mb-2">
+                              {snippet}
+                            </p>
+                          );
+                        })()}
 
                         {/* Metadata Footer: Date, Category, Location */}
                         <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-border/40 text-[10px] text-muted-foreground font-mono">
@@ -796,11 +803,17 @@ export default function TimelinePage() {
                       <ArrowUpRight className="w-4 h-4 text-muted-foreground opacity-40 group-hover:opacity-100 group-hover:text-primary transition-all shrink-0" />
                     </div>
 
-                    {note.content && (
-                      <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                        {note.content.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$1")}
-                      </p>
-                    )}
+                    {(() => {
+                      const snippet = blokToPlainText(note.content || "", { includeCode: false })
+                        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$1")
+                        .trim();
+                      if (!snippet) return null;
+                      return (
+                        <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                          {snippet}
+                        </p>
+                      );
+                    })()}
 
                     <div className="flex items-center gap-2 pt-1.5 border-t border-border/40 text-[10px] text-muted-foreground font-mono">
                       <span>{formatDisplayDatetime(note.date, true)}</span>

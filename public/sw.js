@@ -6,7 +6,7 @@
  * - API calls, uploaded files, map tiles and anything cross-origin else are never
  *   cached, so private note data does not end up in the browser cache.
  */
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL_CACHE = `inkwell-shell-${VERSION}`;
 const ASSET_CACHE = `inkwell-assets-${VERSION}`;
 const STATIC_CACHE = `inkwell-static-${VERSION}`;
@@ -33,7 +33,10 @@ self.addEventListener("activate", (event) => {
       const names = await caches.keys();
       await Promise.all(names.filter((n) => n.startsWith("inkwell-") && !KEEP.includes(n)).map((n) => caches.delete(n)));
       if (self.registration.navigationPreload) {
-        await self.registration.navigationPreload.enable();
+        // Navigation preload fires a parallel GET before the fetch handler runs.
+        // Because /api/* and /auth/* bypass the SW, Chrome discards the preload
+        // response and fires a second GET, consuming single-use OAuth codes twice.
+        await self.registration.navigationPreload.disable();
       }
       await self.clients.claim();
     })()
@@ -76,8 +79,6 @@ async function staleWhileRevalidate(request, cacheName) {
 
 async function networkFirstPage(event) {
   try {
-    const preloaded = await event.preloadResponse;
-    if (preloaded) return preloaded;
     return await fetch(event.request);
   } catch {
     const cache = await caches.open(SHELL_CACHE);

@@ -13,6 +13,8 @@ import type {
 } from "@/types";
 import AppMenubar from "@/components/AppMenubar";
 import { CustomFieldsView } from "@/components/CustomFieldsRenderer";
+import { blokToPlainText } from "@/lib/blokContent";
+import { extractWikilinkTargets } from "@/lib/wikilinks";
 import {
   Kanban as KanbanIcon,
   Plus,
@@ -183,7 +185,7 @@ export default function KanbanPage() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchesTitle = note.title.toLowerCase().includes(q);
-        const matchesContent = note.content.toLowerCase().includes(q);
+        const matchesContent = blokToPlainText(note.content || "").toLowerCase().includes(q);
         const matchesTag = note.tags.some((t) => t.toLowerCase().includes(q));
         const matchesPerson = note.people.some((p) => p.toLowerCase().includes(q));
         if (!matchesTitle && !matchesContent && !matchesTag && !matchesPerson) return;
@@ -796,11 +798,15 @@ export default function KanbanPage() {
                             )}
 
                             {/* Content Snippet */}
-                            {note.content && (
-                              <p className="text-[11px] text-muted-foreground line-clamp-3 mb-2 font-serif leading-relaxed whitespace-pre-wrap">
-                                {note.content}
-                              </p>
-                            )}
+                            {(() => {
+                              const snippet = blokToPlainText(note.content || "", { includeCode: false }).trim();
+                              if (!snippet) return null;
+                              return (
+                                <p className="text-[11px] text-muted-foreground line-clamp-3 mb-2 font-serif leading-relaxed whitespace-pre-wrap">
+                                  {snippet}
+                                </p>
+                              );
+                            })()}
 
                             {/* Dynamic Calculated & Custom Parameters preview */}
                             {noteType && noteType.fields && noteType.fields.length > 0 && note.custom_fields && (
@@ -815,8 +821,7 @@ export default function KanbanPage() {
                             {/* Metadata Pills: Location, Tags, People, Wiki-links */}
                             <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-border/40 text-[10px]">
                               {(() => {
-                                const wikiMatches = note.content ? note.content.match(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g) : null;
-                                const wikiCount = wikiMatches ? wikiMatches.length : 0;
+                                const wikiCount = note.content ? extractWikilinkTargets(note.content).length : 0;
                                 if (wikiCount === 0) return null;
                                 return (
                                   <Link

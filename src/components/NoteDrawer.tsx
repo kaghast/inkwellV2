@@ -7,6 +7,7 @@ import { useAreas } from "@/components/areas/useAreas";
 import { areaColor, areaMap } from "@/lib/areas";
 import { formatDisplayDatetime } from "@/lib/datetime";
 import { DrawerKind, DrawerTab, useDrawerTabs } from "@/contexts/DrawerTabsContext";
+import { blokToPlainText, isBlokContent } from "@/lib/blokContent";
 
 export const DRAWER_ICONS: Record<DrawerKind, LucideIcon> = {
   area: FolderTree,
@@ -57,6 +58,9 @@ function queryFor(tab: DrawerTab): Record<string, string> {
 }
 
 function snippet(md: string) {
+  if (isBlokContent(md)) {
+    return blokToPlainText(md, { includeCode: false }).replace(/\s+/g, " ").trim().slice(0, 140);
+  }
   return md
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/```[\s\S]*?```/g, " ")

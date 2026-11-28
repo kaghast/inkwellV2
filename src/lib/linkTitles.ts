@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import api from "@/lib/api";
+import { isBlokContent } from "@/lib/blokContent";
 
 const BARE_URL_RE = /https?:\/\/[^\s<>()[\]]+[^\s<>()[\].,:;"'!?*_~]/g;
 const EMBED_RE =
@@ -10,7 +11,7 @@ const EMBED_RE =
  * (raw URL, <url>, or [url](url))? The server does the real rewrite.
  */
 export function hasUntitledLinks(content: string): boolean {
-  if (!content) return false;
+  if (!content || isBlokContent(content)) return false;
   const main = content.split(/<!--\s*inkwell:comments:start\s*-->/i)[0];
   const plain = (s: string) => s.replace(/^https?:\/\//i, "").replace(/\/$/, "");
   let fence: string | null = null;

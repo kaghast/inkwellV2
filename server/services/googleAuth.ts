@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import axios from "axios";
@@ -120,6 +121,60 @@ export function resolveGoogleRedirectUri(
   return `${requestOrigin(req)}/api/auth/google/callback`;
 }
 
+interface CachedExchange<T> {
+  promise: Promise<T>;
+  expiresAt: number;
+}
+
+const OAUTH_EXCHANGE_TTL_MS = 45_000;
+const OAUTH_EXCHANGE_MAX_ENTRIES = 200;
+const recentOAuthExchanges = new Map<string, CachedExchange<any>>();
+
+/**
+ * Deduplicates concurrent or immediately repeated Google OAuth code exchanges
+ * for the exact same (purpose, code, state) pair. Prevents `invalid_grant` when
+ * a browser/Service Worker navigation preload or proxy retry hits the callback
+ * URL twice with the same single-use authorization code.
+ */
+export function dedupeOAuthExchange<T>(
+  purpose: string,
+  code: string,
+  rawState: string,
+  fn: () => Promise<T>,
+  ttlMs = OAUTH_EXCHANGE_TTL_MS
+): Promise<T> {
+  const now = Date.now();
+  for (const [k, v] of recentOAuthExchanges) {
+    if (v.expiresAt <= now) recentOAuthExchanges.delete(k);
+  }
+
+  const key = crypto
+    .createHash("sha256")
+    .update(`${purpose}:${code}:${rawState}`)
+    .digest("hex");
+
+  const existing = recentOAuthExchanges.get(key);
+  if (existing && existing.expiresAt > now) {
+    return existing.promise as Promise<T>;
+  }
+
+  if (recentOAuthExchanges.size >= OAUTH_EXCHANGE_MAX_ENTRIES) {
+    const oldestKey = recentOAuthExchanges.keys().next().value;
+    if (oldestKey) recentOAuthExchanges.delete(oldestKey);
+  }
+
+  const promise = Promise.resolve()
+    .then(fn)
+    .catch((err) => {
+      // Never cache failed exchanges so transient errors can be retried cleanly
+      recentOAuthExchanges.delete(key);
+      throw err;
+    });
+
+  recentOAuthExchanges.set(key, { promise, expiresAt: now + ttlMs });
+  return promise;
+}
+
 /** Translates Google OAuth 2.0 errors into actionable Turkish diagnostics. */
 export function formatGoogleOAuthError(err: any, redirectUri?: string): string {
   const g = err?.response?.data || {};
@@ -130,7 +185,7 @@ export function formatGoogleOAuthError(err: any, redirectUri?: string): string {
     case "invalid_client":
       return "Google OAuth istemci bilgileri geçersiz (invalid_client). Sunucudaki GOOGLE_CLIENT_ID ve GOOGLE_CLIENT_SECRET değerlerinin doğru ve tırnaksız olduğundan emin olun.";
     case "invalid_grant":
-      return "Google yetkilendirme kodu geçersiz veya süresi dolmuş (invalid_grant). Lütfen tekrar giriş yapın; sorun sürerse Google Cloud Console'daki yönlendirme adresini (redirect URI) kontrol edin.";
+      return `Google yetkilendirme kodu geçersiz veya süresi dolmuş (invalid_grant${desc && desc !== code ? `: ${desc}` : ""}). Lütfen tekrar giriş yapın; sorun sürerse Google Cloud Console'daki yönlendirme adresini (redirect URI) kontrol edin.`;
     case "redirect_uri_mismatch":
       return `Google yönlendirme adresi uyuşmuyor (redirect_uri_mismatch). Google Cloud Console'da Authorized redirect URIs listesine '${redirectUri || "/api/auth/google/callback"}' adresini ekleyin.`;
     case "invalid_request":

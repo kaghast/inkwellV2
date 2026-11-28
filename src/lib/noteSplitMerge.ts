@@ -1,6 +1,15 @@
 /**
- * Note Split & Merge Utilities
+ * Note Split & Merge Utilities (supports both Blok JSON and legacy Markdown)
  */
+
+import type { OutputBlockData } from "@bloklabs/core";
+import {
+  blokToPlainText,
+  isBlokContent,
+  parseBlokContent,
+  richTextToPlain,
+  serializeBlokContent,
+} from "./blokContent";
 
 export const SPLIT_MARKER = "<!-- inkwell:split -->";
 const SPLIT_REGEX = /(?:\r?\n|^)\s*<!--\s*inkwell:split\s*-->\s*(?:\r?\n|$)/i;
@@ -9,7 +18,7 @@ const SPLIT_REGEX = /(?:\r?\n|^)\s*<!--\s*inkwell:split\s*-->\s*(?:\r?\n|$)/i;
  * Checks if the given markdown content contains a split marker.
  */
 export function hasSplitMarker(content: string): boolean {
-  if (!content) return false;
+  if (!content || isBlokContent(content)) return false;
   return SPLIT_REGEX.test(content) || content.includes(SPLIT_MARKER);
 }
 
@@ -27,16 +36,13 @@ export function splitNoteContent(
 
   const parts = content.split(SPLIT_REGEX);
   const part1 = (parts[0] || "").trim();
-  // Join any remaining parts if there were multiple split markers
   const part2 = parts.slice(1).join("\n\n").trim();
 
-  // Determine title for part 2
   let title2 = "";
   if (part2) {
     const lines = part2.split("\n").map((l) => l.trim()).filter(Boolean);
     if (lines.length > 0) {
       const firstLine = lines[0];
-      // Check if it is a markdown heading
       const headingMatch = firstLine.match(/^#{1,6}\s+(.+)$/);
       if (headingMatch && headingMatch[1]) {
         title2 = headingMatch[1].trim();
@@ -60,18 +66,19 @@ export function splitNoteContent(
  */
 export function stripSplitMarkers(content: string): string {
   if (!content) return "";
+  if (isBlokContent(content)) return content;
   return content.replace(SPLIT_REGEX, "\n\n").trim();
 }
 
 /* ------------------------------------------------------------------ */
-/* Line-based splitting used by the "Notu Böl" mode on note cards.     */
+/* Block/line-based splitting used by the "Notu Böl" mode on cards.    */
 /* ------------------------------------------------------------------ */
 
 export type SplitUnitKind = "heading" | "task" | "list" | "quote" | "code" | "table" | "hr" | "text";
 
-/** A piece of a note that is never cut in the middle (a line, a code block, a table). */
+/** A piece of a note that is never cut in the middle (a Blok block, line, code block, or table). */
 export interface SplitUnit {
-  /** Raw markdown of the unit, including any blank lines that follow it. */
+  /** Raw markdown or serialized Blok block slice for this unit. */
   raw: string;
   kind: SplitUnitKind;
   /** Short plain-text label for the split preview. */
@@ -80,6 +87,8 @@ export interface SplitUnit {
   level?: number;
   /** For task units: whether the box is ticked. */
   checked?: boolean;
+  /** Internal Blok blocks belonging to this unit when splitting Blok JSON notes. */
+  blokBlocks?: OutputBlockData[];
 }
 
 function plainPreview(line: string): string {
@@ -102,12 +111,100 @@ function classifyLine(line: string): Omit<SplitUnit, "raw"> {
   return { kind: "text", preview: plainPreview(t) };
 }
 
+function classifyBlokBlock(b: OutputBlockData, allBlocks: OutputBlockData[]): SplitUnit {
+  const d: any = b.data || {};
+  // Collect any descendant blocks (e.g., table cell paragraphs, toggle/callout children)
+  const owned: OutputBlockData[] = [b];
+  if (b.id) {
+    const ownedIds = new Set<string>([b.id]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const candidate of allBlocks) {
+        if (candidate.parent && ownedIds.has(candidate.parent) && candidate.id && !ownedIds.has(candidate.id)) {
+          ownedIds.add(candidate.id);
+          owned.push(candidate);
+          added = true;
+        }
+      }
+    }
+  }
+
+  const raw = serializeBlokContent({ blocks: owned });
+
+  switch (b.type) {
+    case "header":
+      return {
+        raw,
+        kind: "heading",
+        level: Number(d.level) || 2,
+        preview: richTextToPlain(d.text).trim(),
+        blokBlocks: owned,
+      };
+    case "list":
+      if (d.style === "checklist") {
+        return {
+          raw,
+          kind: "task",
+          checked: Boolean(d.checked),
+          preview: richTextToPlain(d.text).trim(),
+          blokBlocks: owned,
+        };
+      }
+      return {
+        raw,
+        kind: "list",
+        preview: richTextToPlain(d.text).trim(),
+        blokBlocks: owned,
+      };
+    case "quote":
+    case "callout":
+      return { raw, kind: "quote", preview: richTextToPlain(d.text).trim(), blokBlocks: owned };
+    case "code":
+      return {
+        raw,
+        kind: "code",
+        preview: d.language ? `${d.language} bloğu` : "Kod bloğu",
+        blokBlocks: owned,
+      };
+    case "table": {
+      const rowCount = Array.isArray(d.content) ? d.content.length : 0;
+      return { raw, kind: "table", preview: `Tablo (${rowCount} satır)`, blokBlocks: owned };
+    }
+    case "divider":
+      return { raw, kind: "hr", preview: "", blokBlocks: owned };
+    case "image":
+      return { raw, kind: "text", preview: `🖼 ${d.caption || d.alt || "görsel"}`, blokBlocks: owned };
+    case "reminder":
+      return { raw, kind: "text", preview: `⏰ ${d.text || "Hatırlatma"}`, blokBlocks: owned };
+    case "timeslot":
+      return { raw, kind: "text", preview: `🕒 ${d.title || "Zaman dilimi"}`, blokBlocks: owned };
+    default:
+      return {
+        raw,
+        kind: "text",
+        preview: richTextToPlain(d.text).trim() || blokToPlainText(raw).slice(0, 80),
+        blokBlocks: owned,
+      };
+  }
+}
+
 /**
- * Breaks markdown into cut-able units. Fenced code blocks and tables stay whole,
- * blank lines stick to the unit before them, and split markers are dropped.
+ * Breaks note content (Blok JSON or Markdown) into cut-able units.
  */
-export function splitIntoUnits(markdown: string): SplitUnit[] {
-  const lines = (markdown || "").replace(/\r\n/g, "\n").split("\n");
+export function splitIntoUnits(content: string): SplitUnit[] {
+  const doc = parseBlokContent(content);
+  if (doc) {
+    const units: SplitUnit[] = [];
+    for (const b of doc.blocks) {
+      // Child blocks stay bundled with their parent unit
+      if (b.parent) continue;
+      units.push(classifyBlokBlock(b, doc.blocks));
+    }
+    return units;
+  }
+
+  const lines = (content || "").replace(/\r\n/g, "\n").split("\n");
   const units: SplitUnit[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -174,5 +271,13 @@ export function groupUnits(units: SplitUnit[], cuts: Iterable<number>): SplitUni
 }
 
 export function joinUnits(units: SplitUnit[]): string {
+  if (units.length === 0) return "";
+  if (units.some((u) => Array.isArray(u.blokBlocks))) {
+    const blocks: OutputBlockData[] = [];
+    for (const u of units) {
+      if (u.blokBlocks) blocks.push(...u.blokBlocks);
+    }
+    return serializeBlokContent({ blocks });
+  }
   return units.map((u) => u.raw).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }

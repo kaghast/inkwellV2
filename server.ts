@@ -51,9 +51,26 @@ import {
   getFirebaseProjectId,
   isHttpsRequest,
   resolveGoogleRedirectUri,
+  dedupeOAuthExchange,
   formatGoogleOAuthError,
   verifyFirebaseIdToken,
 } from "./server/services/googleAuth";
+import { blokToPlainText, ensureBlokJson, isBlokContent } from "./src/lib/blokContent";
+import { migrateMarkdownNotesToBlok } from "./server/services/migrateToBlok";
+
+const RAW_CANVAS_MODES = new Set(["drawing", "outline", "mindmap"]);
+async function normalizeNoteContentForStorage(
+  raw: string | undefined | null,
+  customFields?: Record<string, any> | null
+): Promise<string> {
+  const text = raw || "";
+  if (!text.trim()) return "";
+  const mode = customFields && typeof customFields === "object" ? customFields.content_mode : undefined;
+  if (typeof mode === "string" && RAW_CANVAS_MODES.has(mode)) {
+    return text;
+  }
+  return ensureBlokJson(text);
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -288,13 +305,14 @@ async function seedInitialData() {
       });
 
       const noteId1 = genId("note");
-      const content1 = `# Hoş Geldiniz! 🖋️\n\n**Inkwell**'e hoş geldiniz. Düşüncelerinizi, fikirlerinizi ve günlük notlarınızı zarifçe kaydetmek için tasarlandı. Tüm verileriniz vektörel Cloud SQL veritabanında saklanır.\n\n- [x] #kurulum tamamlandı\n- [ ] İlk notunu yaz @ahmet\n- [ ] Takvimden geçmiş notları incele\n\n#başlangıç #günlük`;
+      const content1Md = `# Hoş Geldiniz! 🖋️\n\n**Inkwell**'e hoş geldiniz. Düşüncelerinizi, fikirlerinizi ve günlük notlarınızı zarifçe kaydetmek için tasarlandı. Tüm verileriniz vektörel Cloud SQL veritabanında saklanır.\n\n- [x] #kurulum tamamlandı\n- [ ] İlk notunu yaz @ahmet\n- [ ] Takvimden geçmiş notları incele\n\n#başlangıç #günlük`;
+      const content1 = await ensureBlokJson(content1Md);
       const tags1 = extractTags(content1);
       const people1 = extractPeople(content1);
       await ensureTags(adminId, tags1);
       await ensurePeople(adminId, people1);
 
-      const embedding1 = await generateTextEmbedding(`Inkwell'e Hoş Geldiniz\n${content1}`);
+      const embedding1 = await generateTextEmbedding(`Inkwell'e Hoş Geldiniz\n${blokToPlainText(content1)}`);
 
       await db.insert(notes).values({
         noteId: noteId1,
@@ -658,14 +676,14 @@ api.post("/backup/import", authMiddleware, async (req: AuthRequest, res: Respons
       const nId = n.note_id || genId("note");
       const existing = await db.select().from(notes).where(and(eq(notes.noteId, nId), eq(notes.userId, userId))).limit(1);
       
-      const content = n.content || "";
+      const content = await normalizeNoteContentForStorage(n.content || "", n.custom_fields);
       const title = n.title || "";
       const noteTags = n.tags || extractTags(content);
       const notePeople = n.people || extractPeople(content);
 
       if (existing.length === 0) {
         // Generate embedding
-        const embedding = await generateTextEmbedding(`${title}\n${content}`);
+        const embedding = await generateTextEmbedding(`${title}\n${blokToPlainText(content)}`);
         const effectiveNoteTypeId = (n.note_type_id && n.note_type_id !== "type_plain" && n.note_type_id !== "default") ? n.note_type_id : null;
         await db.insert(notes).values({
           noteId: nId,
@@ -1085,6 +1103,7 @@ async function signInWithGoogleProfile(
 
 // Public Google auth capabilities (no secrets exposed)
 api.get("/auth/google/config", (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.json({
     oauth_configured: isServerGoogleOAuthConfigured(),
     firebase_configured: Boolean(getFirebaseProjectId()),
@@ -1116,6 +1135,7 @@ api.post("/auth/google/firebase", rateLimit("google-firebase-auth", 30), async (
 
 // Google OAuth 2.0 Start URL
 api.get("/auth/google/url", (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   const { clientId, clientSecret } = googleClientConfig();
   // Without credentials Google answers "400 invalid_request" (empty client_id) and the
   // code exchange would fail anyway, so say so here instead of sending the user there.
@@ -1176,6 +1196,9 @@ function renderOAuthCallbackError(res: Response, message: string, status = 200) 
 }
 
 async function handleGoogleOAuthCallback(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
+
   // Calendar / Drive connections reuse this callback URL; their state is a signed token.
   const gcalState = readGcalState(req.query.state);
   if (gcalState) return handleGcalCallback(req, res, gcalState);
@@ -1201,10 +1224,11 @@ async function handleGoogleOAuthCallback(req: Request, res: Response) {
     );
   }
 
+  const rawState = typeof req.query.state === "string" ? req.query.state : "";
   let redirectUri: string | null = null;
-  if (typeof req.query.state === "string" && req.query.state.startsWith("eyJ")) {
+  if (rawState.startsWith("eyJ")) {
     try {
-      const p = jwt.verify(req.query.state, JWT_SECRET) as any;
+      const p = jwt.verify(rawState, JWT_SECRET) as any;
       if (p?.purpose === "google_login" && typeof p.redirectUri === "string") {
         redirectUri = p.redirectUri;
       }
@@ -1225,29 +1249,35 @@ async function handleGoogleOAuthCallback(req: Request, res: Response) {
   }
 
   try {
-    const tokenRes = await axios.post(
-      "https://oauth2.googleapis.com/token",
-      new URLSearchParams({
-        code,
-        client_id: clientId,
-        client_secret: clientSecret,
-        redirect_uri: redirectUri,
-        grant_type: "authorization_code",
-      }).toString(),
-      {
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        timeout: 10000,
-      }
-    );
+    // Deduplicate concurrent/duplicate callback hits (e.g. Service Worker navigation preload)
+    // so the single-use authorization code is only exchanged with Google once.
+    const profile = await dedupeOAuthExchange("google_login", code, rawState, async () => {
+      const tokenRes = await axios.post(
+        "https://oauth2.googleapis.com/token",
+        new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri!,
+          grant_type: "authorization_code",
+        }).toString(),
+        {
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          timeout: 10000,
+        }
+      );
 
-    const { access_token } = tokenRes.data;
-    const profileRes = await axios.get("https://www.googleapis.com/oauth2/v2/userinfo", {
-      headers: { Authorization: `Bearer ${access_token}` },
-      timeout: 10000,
+      const { access_token } = tokenRes.data;
+      const profileRes = await axios.get("https://www.googleapis.com/oauth2/v2/userinfo", {
+        headers: { Authorization: `Bearer ${access_token}` },
+        timeout: 10000,
+      });
+
+      const { email, name, picture } = profileRes.data || {};
+      return { email, name, picture };
     });
 
-    const { email, name, picture } = profileRes.data || {};
-    const userOutWithToken = await signInWithGoogleProfile({ email, name, picture }, req, res);
+    const userOutWithToken = await signInWithGoogleProfile(profile, req, res);
 
     return res.send(`
       <!DOCTYPE html>
@@ -1422,66 +1452,71 @@ async function handleGcalCallback(req: Request, res: Response, state: { uid: str
   if (!code || typeof code !== "string") return reply(false, "Yetkilendirme kodu alınamadı.");
 
   const { clientId, clientSecret } = googleClientConfig();
+  const rawState = typeof req.query.state === "string" ? req.query.state : "";
   try {
-    const tokenRes = await axios.post(
-      "https://oauth2.googleapis.com/token",
-      new URLSearchParams({
-        code,
-        client_id: clientId,
-        client_secret: clientSecret,
-        redirect_uri: state.redirectUri,
-        grant_type: "authorization_code",
-      }).toString(),
-      { headers: { "Content-Type": "application/x-www-form-urlencoded" }, timeout: 10000 }
-    );
-    const { access_token, refresh_token, expires_in, scope } = tokenRes.data || {};
-    const granted = String(scope || "");
-    const grantedList = granted.split(" ");
-    if (!grantedList.includes(svc.scope)) {
-      return reply(
-        false,
-        service === "drive"
-          ? "Drive erişim izni verilmedi. Lütfen izin ekranında Drive kutusunu işaretleyin."
-          : "Takvim okuma izni verilmedi. Lütfen izin ekranında takvim kutusunu işaretleyin."
+    const result = await dedupeOAuthExchange(`gcal_${service}`, code, rawState, async () => {
+      const tokenRes = await axios.post(
+        "https://oauth2.googleapis.com/token",
+        new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: state.redirectUri,
+          grant_type: "authorization_code",
+        }).toString(),
+        { headers: { "Content-Type": "application/x-www-form-urlencoded" }, timeout: 10000 }
       );
-    }
+      const { access_token, refresh_token, expires_in, scope } = tokenRes.data || {};
+      const granted = String(scope || "");
+      const grantedList = granted.split(" ");
+      if (!grantedList.includes(svc.scope)) {
+        return {
+          ok: false,
+          message:
+            service === "drive"
+              ? "Drive erişim izni verilmedi. Lütfen izin ekranında Drive kutusunu işaretleyin."
+              : "Takvim okuma izni verilmedi. Lütfen izin ekranında takvim kutusunu işaretleyin.",
+        };
+      }
 
-    const existing = await db.select().from(googleIntegrations).where(eq(googleIntegrations.userId, state.uid)).limit(1);
-    if (!refresh_token && !existing[0]) {
-      return reply(false, "Google kalıcı erişim vermedi. Lütfen tekrar deneyin.");
-    }
+      const existing = await db.select().from(googleIntegrations).where(eq(googleIntegrations.userId, state.uid)).limit(1);
+      if (!refresh_token && !existing[0]) {
+        return { ok: false, message: "Google kalıcı erişim vermedi. Lütfen tekrar deneyin." };
+      }
 
-    let googleEmail: string | null = null;
-    try {
-      const profile = await axios.get("https://www.googleapis.com/oauth2/v2/userinfo", {
-        headers: { Authorization: `Bearer ${access_token}` },
-        timeout: 10000,
-      });
-      googleEmail = profile.data?.email || null;
-    } catch {
-      /* the e-mail is only shown in Settings */
-    }
+      let googleEmail: string | null = null;
+      try {
+        const profile = await axios.get("https://www.googleapis.com/oauth2/v2/userinfo", {
+          headers: { Authorization: `Bearer ${access_token}` },
+          timeout: 10000,
+        });
+        googleEmail = profile.data?.email || null;
+      } catch {
+        /* the e-mail is only shown in Settings */
+      }
 
-    // Keep the services already enabled here (if Google still grants them) and add this one
-    const enabled = Array.from(new Set([...enabledScopes(existing[0]).filter((sc) => grantedList.includes(sc)), svc.scope]));
-    const values = {
-      googleEmail,
-      accessToken: access_token,
-      accessTokenExpiresAt: new Date(Date.now() + (Number(expires_in) || 3600) * 1000),
-      scopes: enabled.join(" "),
-      updatedAt: new Date(),
-      ...(refresh_token ? { refreshTokenEnc: encryptSecret(refresh_token) } : {}),
-    };
-    if (existing[0]) {
-      await db.update(googleIntegrations).set(values).where(eq(googleIntegrations.userId, state.uid));
-    } else {
-      await db.insert(googleIntegrations).values({
-        userId: state.uid,
-        refreshTokenEnc: encryptSecret(refresh_token),
-        ...values,
-      });
-    }
-    return reply(true, `${svc.label} bağlandı. Bu pencere kapanabilir.`);
+      // Keep the services already enabled here (if Google still grants them) and add this one
+      const enabled = Array.from(new Set([...enabledScopes(existing[0]).filter((sc) => grantedList.includes(sc)), svc.scope]));
+      const values = {
+        googleEmail,
+        accessToken: access_token,
+        accessTokenExpiresAt: new Date(Date.now() + (Number(expires_in) || 3600) * 1000),
+        scopes: enabled.join(" "),
+        updatedAt: new Date(),
+        ...(refresh_token ? { refreshTokenEnc: encryptSecret(refresh_token) } : {}),
+      };
+      if (existing[0]) {
+        await db.update(googleIntegrations).set(values).where(eq(googleIntegrations.userId, state.uid));
+      } else {
+        await db.insert(googleIntegrations).values({
+          userId: state.uid,
+          refreshTokenEnc: encryptSecret(refresh_token),
+          ...values,
+        });
+      }
+      return { ok: true, message: `${svc.label} bağlandı. Bu pencere kapanabilir.` };
+    });
+    return reply(result.ok, result.message);
   } catch (err: any) {
     console.error(`${svc.label} connect error:`, err?.response?.data || err?.message);
     return reply(false, `${svc.label} bağlantısı kurulamadı.`);
@@ -2604,6 +2639,7 @@ function escapeLinkTitle(title: string): string {
 
 /** Returns the content with page titles filled in, or null when nothing could be titled. */
 async function addLinkTitles(content: string): Promise<string | null> {
+  if (!content || isBlokContent(content)) return null;
   const marker = content.search(/<!--\s*inkwell:comments:start\s*-->/i);
   const main = marker >= 0 ? content.slice(0, marker) : content;
   const rest = marker >= 0 ? content.slice(marker) : "";
@@ -2669,7 +2705,7 @@ api.post("/notes/:note_id/link-titles", authMiddleware, async (req: AuthRequest,
 api.post("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const { title, content, date, location_id, category_id, note_type_id, custom_fields, created_at, slug, is_encrypted, password_hash } = req.body || {};
-  const noteContent = content || "";
+  const noteContent = await normalizeNoteContentForStorage(content || "", custom_fields);
   const tagsArr = extractTags(noteContent);
   const peopleArr = extractPeople(noteContent);
 
@@ -3185,7 +3221,10 @@ api.put("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Respons
       return res.status(403).json({ detail: "Arşivlenmiş notlar düzenlenemez. Lütfen önce arşivden çıkarın." });
     }
 
-    const noteContent = content !== undefined ? content : current.content;
+    const nextCustomFieldsForFormat = custom_fields !== undefined ? (custom_fields || {}) : (current.customFields || {});
+    const noteContent = content !== undefined
+      ? await normalizeNoteContentForStorage(content, nextCustomFieldsForFormat as Record<string, any>)
+      : current.content;
     const noteTitle = (title !== undefined ? title : current.title).trim();
     const tagsArr = extractTags(noteContent);
     const peopleArr = extractPeople(noteContent);
@@ -4544,6 +4583,9 @@ async function startServer() {
     await runMigrations();
     await runOnce("2026_11_22_004_backfill_personal_workspaces", backfillPersonalWorkspaces);
     await runOnce("2026_11_22_005_backfill_wikilink_relations", backfillWikilinkRelations);
+    await runOnce("2026_11_28_013_markdown_to_blok_json", async () => {
+      await migrateMarkdownNotesToBlok();
+    });
     // Optional: pgvector on Postgres servers that have the extension
     await initPgvector(Boolean(pool));
     configureCapture({

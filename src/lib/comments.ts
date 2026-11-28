@@ -1,5 +1,8 @@
 // Embedded Note Comments model, parser, serializer and helper functions
-// Comments are embedded directly into note markdown content.
+// Comments are stored in `inkwellComments` on Blok JSON documents, and
+// fall back to HTML comment markers for legacy Markdown strings.
+
+import { parseBlokContent, serializeBlokContent } from "./blokContent";
 
 export interface NoteComment {
   id: string;
@@ -38,7 +41,24 @@ export function extractCommentsFromContent(rawContent: string): {
   mainContent: string;
   comments: NoteComment[];
 } {
-  if (!rawContent || !rawContent.includes(COMMENTS_START)) {
+  if (!rawContent) {
+    return { mainContent: "", comments: [] };
+  }
+
+  // Native Blok JSON document
+  const blokDoc = parseBlokContent(rawContent);
+  if (blokDoc) {
+    const comments: NoteComment[] = Array.isArray(blokDoc.inkwellComments)
+      ? blokDoc.inkwellComments.map((c) => ({ ...c }))
+      : [];
+    const { inkwellComments: _removed, ...rest } = blokDoc;
+    return {
+      mainContent: serializeBlokContent(rest),
+      comments,
+    };
+  }
+
+  if (!rawContent.includes(COMMENTS_START)) {
     return { mainContent: rawContent || "", comments: [] };
   }
 
@@ -92,13 +112,21 @@ export function extractCommentsFromContent(rawContent: string): {
 }
 
 /**
- * Embeds comments into the main note content using standard markdown block
+ * Embeds comments into the main note content (Blok JSON or legacy Markdown)
  */
 export function embedCommentsIntoContent(
   mainContent: string,
   comments: NoteComment[]
 ): string {
-  const cleanMain = mainContent.trim();
+  const blokDoc = parseBlokContent(mainContent);
+  if (blokDoc) {
+    return serializeBlokContent({
+      ...blokDoc,
+      inkwellComments: comments && comments.length > 0 ? comments : undefined,
+    });
+  }
+
+  const cleanMain = (mainContent || "").trim();
   if (!comments || comments.length === 0) {
     return cleanMain;
   }

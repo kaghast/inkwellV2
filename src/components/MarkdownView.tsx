@@ -12,6 +12,8 @@ import DrawingViewer from "@/components/drawing/DrawingViewer";
 import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import TimeSlotCard from "@/components/TimeSlotCard";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
+import BlokNoteView from "@/components/blok/BlokNoteView";
+import { parseBlokContent } from "@/lib/blokContent";
 import {
   Dialog,
   DialogContent,
@@ -661,8 +663,10 @@ function isolateLinkLines(md: string): string {
 }
 
 export default function MarkdownView({ content, onTaskToggle, onTaskToCard, highlight }: Props) {
+  const blokDoc = useMemo(() => parseBlokContent(content), [content]);
+
   const displayContent = useMemo(() => {
-    if (!content) return "";
+    if (!content || blokDoc) return "";
     let clean = content;
     // Strip the entire comments block cleanly
     clean = clean.replace(/<!--\s*inkwell:comments:start\s*-->[\s\S]*?(?:<!--\s*inkwell:comments:end\s*-->|$)/gi, "");
@@ -670,7 +674,7 @@ export default function MarkdownView({ content, onTaskToggle, onTaskToCard, high
     clean = clean.replace(/<!--\s*inkwell:comments:(?:start|end)\s*-->/gi, "");
     clean = clean.replace(/<!--\s*inkwell:split\s*-->/gi, "");
     return isolateLinkLines(clean.trimEnd());
-  }, [content]);
+  }, [content, blokDoc]);
 
   const taskLineToIdx = useMemo(() => taskLineIndexMap(displayContent || ""), [displayContent]);
   const bullets = useMemo(() => bulletLineMap(displayContent || ""), [displayContent]);
@@ -704,6 +708,17 @@ export default function MarkdownView({ content, onTaskToggle, onTaskToCard, high
     } finally {
       setPendingIdx(null);
     }
+  }
+
+  if (blokDoc) {
+    return (
+      <BlokNoteView
+        doc={blokDoc}
+        onTaskToggle={onTaskToggle}
+        onTaskToCard={onTaskToCard}
+        highlight={highlight}
+      />
+    );
   }
 
   return (

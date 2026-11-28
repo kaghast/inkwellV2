@@ -5,6 +5,7 @@ import api from "@/lib/api";
 import type { Note } from "@/types";
 
 import { formatDisplayDatetime } from "@/lib/datetime";
+import { blokToPlainText } from "@/lib/blokContent";
 
 interface Props {
   reloadKey?: number;
@@ -45,7 +46,7 @@ export default function PinnedNotesPanel({ reloadKey }: Props) {
       <div className="space-y-2">
         {pinnedNotes.map((note) => {
           const detailPath = `/note/${note.slug || note.note_id}`;
-          const snippet = (note.content || "")
+          const snippet = blokToPlainText(note.content || "")
             .replace(/<!--[\s\S]*?-->/g, "")
             .replace(/[#@`*\-_\[\]]/g, "")
             .trim();

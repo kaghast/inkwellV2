@@ -15,6 +15,7 @@ import { rememberRecentAreas } from "@/lib/areas";
 import { CustomFieldsForm } from "@/components/CustomFieldsRenderer";
 import EncryptNoteDialog from "@/components/EncryptNoteDialog";
 import { toDateTimeLocal } from "@/lib/datetime";
+import { appendTextToBlokContent, blokToPlainText, hasBlokContent } from "@/lib/blokContent";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -112,7 +113,8 @@ export default function NewNotePage() {
   const currentType = noteTypes.find((t) => t.type_id === noteTypeId);
 
   const handleSave = async (keepAdding = false) => {
-    if (!title.trim() && !content.trim()) {
+    const hasContent = contentMode === "markdown" ? hasBlokContent(content) : Boolean(content.trim());
+    if (!title.trim() && !hasContent) {
       toast.error("Lütfen bir başlık veya içerik giriniz");
       return;
     }
@@ -199,18 +201,19 @@ export default function NewNotePage() {
 
       if (!itemName) return;
 
+      const plainLower = blokToPlainText(content).toLowerCase();
       if (itemType === "tag") {
         const tagName = String(itemName).replace(/^#/, "").trim().toLowerCase();
         const tagStr = `#${tagName}`;
-        if (!content.toLowerCase().includes(tagStr)) {
-          setContent((prev) => (prev ? `${prev}\n${tagStr}` : tagStr));
+        if (!plainLower.includes(tagStr)) {
+          setContent((prev) => appendTextToBlokContent(prev, tagStr));
         }
         toast.success(`"#${tagName}" etiketi eklendi`);
       } else if (itemType === "person") {
         const personName = String(itemName).replace(/^@/, "").trim().toLowerCase();
         const personStr = `@${personName}`;
-        if (!content.toLowerCase().includes(personStr)) {
-          setContent((prev) => (prev ? `${prev}\n${personStr}` : personStr));
+        if (!plainLower.includes(personStr)) {
+          setContent((prev) => appendTextToBlokContent(prev, personStr));
         }
         toast.success(`"@${personName}" kişi bilgisi eklendi`);
       } else if (itemType === "location") {
@@ -220,17 +223,17 @@ export default function NewNotePage() {
         const foundLoc = locations.find((l) => l.location_id === locId) || ({ location_id: locId, name: locName } as LocationItem);
         setLoc(foundLoc);
         const locTag = `📍 ${locName}`;
-        if (!content.includes(locTag)) {
-          setContent((prev) => (prev ? `${prev}\n${locTag}` : locTag));
+        if (!blokToPlainText(content).includes(locTag)) {
+          setContent((prev) => appendTextToBlokContent(prev, locTag));
         }
         toast.success(`"${locName}" konumu eklendi`);
       } else if (itemType === "sticker") {
         const stickerContent = payload.content || itemName;
-        setContent((prev) => (prev ? `${prev} ${stickerContent}` : stickerContent));
+        setContent((prev) => appendTextToBlokContent(prev, String(stickerContent)));
         toast.success(`"${stickerContent}" sticker/emoji eklendi`);
       } else if (itemType === "phrase") {
         const phraseText = payload.phrase || payload.content || itemName;
-        setContent((prev) => (prev ? `${prev}\n${phraseText}` : phraseText));
+        setContent((prev) => appendTextToBlokContent(prev, String(phraseText)));
         toast.success(`"${itemName}" cümlesi eklendi`);
       }
     } catch (err) {

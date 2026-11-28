@@ -2,9 +2,14 @@
 // Same syntax as MarkdownView/GraphView: [[Target]] or [[Target|Label]].
 // Links inside fenced code blocks and inline code are ignored.
 
+import { blokToPlainText, isBlokContent } from "./blokContent";
+
 const WIKI_RE = /\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/gu;
 
 export function stripCode(markdown: string): string {
+  if (isBlokContent(markdown)) {
+    return blokToPlainText(markdown, { includeCode: false });
+  }
   return (markdown || "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/~~~[\s\S]*?~~~/g, " ")

@@ -39,6 +39,7 @@ import {
   Box,
 } from "lucide-react";
 import { depthAlpha, project, rotateBy, type Rotation } from "@/lib/graph3d";
+import { extractWikilinkTargets } from "@/lib/wikilinks";
 
 interface GraphNode {
   id: string;
@@ -260,11 +261,8 @@ export default function GraphView() {
     // 2. Parse [[wikilinks]] inside note content
     noteList.forEach((n) => {
       if (!n || !n.content) return;
-      const re = new RegExp(WIKI_RE.source, "gu");
-      let match: RegExpExecArray | null;
-
-      while ((match = re.exec(n.content)) !== null) {
-        const targetRaw = match[1].trim();
+      const targets = extractWikilinkTargets(n.content);
+      for (const targetRaw of targets) {
         const targetLower = targetRaw.toLowerCase();
 
         // Match by title, slug, or ID

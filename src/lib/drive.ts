@@ -1,6 +1,7 @@
 /**
  * Google Drive v3 REST API Client for Inkwell Note Backups
  */
+import { blokToMarkdown } from "@/lib/blokContent";
 
 export interface DriveBackupFile {
   id: string;
@@ -166,7 +167,7 @@ export async function uploadMarkdownSummaryToDrive(
     if (n.people && n.people.length > 0) {
       mdContent += `**Kişiler:** ${n.people.map((p: string) => `@${p}`).join(" ")}\n`;
     }
-    mdContent += `\n${n.content}\n\n---\n\n`;
+    mdContent += `\n${blokToMarkdown(n.content || "")}\n\n---\n\n`;
   }
 
   const fileMetadata = {

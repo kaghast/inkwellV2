@@ -5,6 +5,7 @@ import api from "@/lib/api";
 import type { Note } from "@/types";
 import { periodLabel, periodStart, type NotePeriod } from "@/lib/period";
 import { countTasks } from "@/lib/tasks";
+import { blokToPlainText, isBlokContent } from "@/lib/blokContent";
 
 interface Props {
   /** Selected day (YYYY-MM-DD); the strip shows that day's week and month notes. */
@@ -14,8 +15,11 @@ interface Props {
   showEmpty?: boolean;
 }
 
-/** Plain-text preview of a note's markdown, without blocks, comments or markup. */
+/** Plain-text preview of a note's content (Blok JSON or Markdown), without blocks, comments or markup. */
 function previewText(md: string): string {
+  if (isBlokContent(md)) {
+    return blokToPlainText(md, { includeCode: false }).replace(/\s+/g, " ").trim();
+  }
   return (md || "")
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
     .replace(/```[\s\S]*?(?:```|$)/g, " ")

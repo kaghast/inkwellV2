@@ -55,7 +55,7 @@ export function findUnexpectedPairs(
   neighbors: Map<string, Set<string>>,
   opts: { limit?: number; minSemantic?: number; minTerms?: number } = {}
 ): PairCandidate[] {
-  const usable = docs.filter((d) => (d.content || "").trim().length >= 60);
+  const usable = docs.filter((d) => stripCode(d.content || "").trim().length >= 60);
   const tv = termVectors(usable);
   const out: PairCandidate[] = [];
   for (let i = 0; i < usable.length; i++) {

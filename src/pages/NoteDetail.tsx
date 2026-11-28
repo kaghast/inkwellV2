@@ -16,6 +16,8 @@ import { DriveFilesField } from "@/components/drive/DriveFiles";
 import LocationPicker from "@/components/LocationPicker";
 import { CustomFieldsForm, CustomFieldsView } from "@/components/CustomFieldsRenderer";
 import { formatDisplayDatetime, toDateTimeLocal } from "@/lib/datetime";
+import { appendTextToBlokContent, blokToPlainText, isBlokContent } from "@/lib/blokContent";
+import { extractWikilinkTargets } from "@/lib/wikilinks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -100,6 +102,9 @@ export type ContentMode = "markdown" | "drawing" | "outline" | "mindmap";
 function detectContentMode(content: string, customFields?: Record<string, any>): ContentMode {
   if (customFields?.content_mode) {
     return customFields.content_mode as ContentMode;
+  }
+  if (isBlokContent(content)) {
+    return "markdown";
   }
   if (/```drawing\s*[\s\S]*?```/.test(content)) {
     return "drawing";
@@ -283,9 +288,9 @@ export default function NoteDetail() {
     // 1. Backlinks: Other notes referencing this note via [[...]]
     const backlinks = allNotes.filter((other) => {
       if (other.note_id === note.note_id || !other.content) return false;
-      const matches = Array.from(other.content.matchAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/gu));
-      return matches.some((m) => {
-        const target = (m[1] || "").toLowerCase().trim();
+      const targets = extractWikilinkTargets(other.content);
+      return targets.some((t) => {
+        const target = t.toLowerCase().trim();
         return (
           (currentTitle && target === currentTitle) ||
           (currentSlug && target === currentSlug) ||
@@ -295,10 +300,9 @@ export default function NoteDetail() {
     });
 
     // 2. Outgoing links: Notes referenced in this note's content via [[...]]
-    const outgoingMatches = note.content
-      ? Array.from(note.content.matchAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/gu))
+    const outgoingTargets = note.content
+      ? extractWikilinkTargets(note.content).map((t) => t.toLowerCase().trim())
       : [];
-    const outgoingTargets = outgoingMatches.map((m) => (m[1] || "").toLowerCase().trim());
 
     const outgoingNotes = allNotes.filter((other) => {
       if (other.note_id === note.note_id) return false;
@@ -512,18 +516,19 @@ export default function NoteDetail() {
       if (!itemName) return;
 
       if (editing) {
+        const plainLower = blokToPlainText(content).toLowerCase();
         if (itemType === "tag") {
           const tagName = String(itemName).replace(/^#/, "").trim().toLowerCase();
           const tagStr = `#${tagName}`;
-          if (!content.toLowerCase().includes(tagStr)) {
-            setContent((prev) => (prev ? `${prev}\n${tagStr}` : tagStr));
+          if (!plainLower.includes(tagStr)) {
+            setContent((prev) => appendTextToBlokContent(prev, tagStr));
           }
           toast.success(`"#${tagName}" etiketi not içeriğine eklendi`);
         } else if (itemType === "person") {
           const personName = String(itemName).replace(/^@/, "").trim().toLowerCase();
           const personStr = `@${personName}`;
-          if (!content.toLowerCase().includes(personStr)) {
-            setContent((prev) => (prev ? `${prev}\n${personStr}` : personStr));
+          if (!plainLower.includes(personStr)) {
+            setContent((prev) => appendTextToBlokContent(prev, personStr));
           }
           toast.success(`"@${personName}" kişi bilgisi not içeriğine eklendi`);
         } else if (itemType === "location") {
@@ -533,17 +538,17 @@ export default function NoteDetail() {
           const foundLoc = locations.find((l) => l.location_id === locId) || ({ location_id: locId, name: locName } as LocationItem);
           setLoc(foundLoc);
           const locTag = `📍 ${locName}`;
-          if (!content.includes(locTag)) {
-            setContent((prev) => (prev ? `${prev}\n${locTag}` : locTag));
+          if (!blokToPlainText(content).includes(locTag)) {
+            setContent((prev) => appendTextToBlokContent(prev, locTag));
           }
           toast.success(`"${locName}" konumu nota eklendi`);
         } else if (itemType === "sticker") {
           const stickerContent = payload.content || itemName;
-          setContent((prev) => (prev ? `${prev} ${stickerContent}` : stickerContent));
+          setContent((prev) => appendTextToBlokContent(prev, String(stickerContent)));
           toast.success(`"${stickerContent}" sticker/emoji nota eklendi`);
         } else if (itemType === "phrase") {
           const phraseText = payload.phrase || payload.content || itemName;
-          setContent((prev) => (prev ? `${prev}\n${phraseText}` : phraseText));
+          setContent((prev) => appendTextToBlokContent(prev, String(phraseText)));
           toast.success(`"${itemName}" cümlesi nota eklendi`);
         }
       } else {
@@ -551,19 +556,20 @@ export default function NoteDetail() {
         let updatedPeople = Array.isArray(note.people) ? [...note.people] : [];
         let updatedLocationId = note.location_id;
         let updatedContent = note.content || "";
+        const plainLower = blokToPlainText(updatedContent).toLowerCase();
 
         if (itemType === "tag") {
           const tagName = String(itemName).replace(/^#/, "").trim().toLowerCase();
           if (!updatedTags.includes(tagName)) updatedTags.push(tagName);
-          if (!updatedContent.toLowerCase().includes(`#${tagName}`)) {
-            updatedContent = updatedContent ? `${updatedContent}\n#${tagName}` : `#${tagName}`;
+          if (!plainLower.includes(`#${tagName}`)) {
+            updatedContent = appendTextToBlokContent(updatedContent, `#${tagName}`);
           }
           toast.success(`"#${tagName}" etiketi nota eklendi`);
         } else if (itemType === "person") {
           const personName = String(itemName).replace(/^@/, "").trim().toLowerCase();
           if (!updatedPeople.includes(personName)) updatedPeople.push(personName);
-          if (!updatedContent.toLowerCase().includes(`@${personName}`)) {
-            updatedContent = updatedContent ? `${updatedContent}\n@${personName}` : `@${personName}`;
+          if (!plainLower.includes(`@${personName}`)) {
+            updatedContent = appendTextToBlokContent(updatedContent, `@${personName}`);
           }
           toast.success(`"@${personName}" kişi bilgisi nota eklendi`);
         } else if (itemType === "location") {
@@ -571,17 +577,17 @@ export default function NoteDetail() {
           const locName = payload.name || payload.label || "Konum";
           updatedLocationId = locId;
           const locTag = `📍 ${locName}`;
-          if (!updatedContent.includes(locTag)) {
-            updatedContent = updatedContent ? `${updatedContent}\n${locTag}` : locTag;
+          if (!blokToPlainText(updatedContent).includes(locTag)) {
+            updatedContent = appendTextToBlokContent(updatedContent, locTag);
           }
           toast.success(`"${locName}" konumu nota eklendi`);
         } else if (itemType === "sticker") {
           const stickerContent = payload.content || itemName;
-          updatedContent = updatedContent ? `${updatedContent} ${stickerContent}` : stickerContent;
+          updatedContent = appendTextToBlokContent(updatedContent, String(stickerContent));
           toast.success(`"${stickerContent}" sticker/emoji nota eklendi`);
         } else if (itemType === "phrase") {
           const phraseText = payload.phrase || payload.content || itemName;
-          updatedContent = updatedContent ? `${updatedContent}\n${phraseText}` : phraseText;
+          updatedContent = appendTextToBlokContent(updatedContent, String(phraseText));
           toast.success(`"${itemName}" cümlesi nota eklendi`);
         } else {
           return;

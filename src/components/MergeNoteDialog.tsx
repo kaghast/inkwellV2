@@ -14,6 +14,7 @@ import api from "@/lib/api";
 import type { Note, LocationItem } from "@/types";
 import { formatDisplayDatetime } from "@/lib/datetime";
 import { toast } from "sonner";
+import { blokToMarkdown, blokToPlainText } from "@/lib/blokContent";
 
 interface Props {
   open: boolean;
@@ -76,7 +77,7 @@ export default function MergeNoteDialog({
     const q = search.toLowerCase().trim();
     if (!q) return true;
     const titleMatch = (n.title || "").toLowerCase().includes(q);
-    const contentMatch = (n.content || "").toLowerCase().includes(q);
+    const contentMatch = blokToPlainText(n.content || "").toLowerCase().includes(q);
     const tagMatch = n.tags?.some((t) => t.toLowerCase().includes(q));
     const peopleMatch = n.people?.some((p) => p.toLowerCase().includes(q));
     return titleMatch || contentMatch || tagMatch || peopleMatch;
@@ -86,9 +87,9 @@ export default function MergeNoteDialog({
     if (!selectedNote) return;
     setMerging(true);
     try {
-      // Format markdown content to append/insert
+      // Format markdown content to append/insert (converted cleanly from Blok JSON if needed)
       const noteTitle = selectedNote.title ? selectedNote.title.trim() : "Birleştirilen Not";
-      const noteContent = (selectedNote.content || "").trim();
+      const noteContent = blokToMarkdown(selectedNote.content || "").trim();
       const noteDate = selectedNote.date ? formatDisplayDatetime(selectedNote.date) : "";
       const locName = selectedNote.location_id
         ? locations.find((l) => l.location_id === selectedNote.location_id)?.name
@@ -188,7 +189,10 @@ export default function MergeNoteDialog({
           ) : (
             filteredNotes.map((n) => {
               const isSelected = selectedNote?.note_id === n.note_id;
-              const snippet = (n.content || "").replace(/<!--[\s\S]*?-->/g, "").slice(0, 140).trim();
+              const snippet = blokToPlainText(n.content || "", { includeCode: false })
+                .replace(/<!--[\s\S]*?-->/g, "")
+                .slice(0, 140)
+                .trim();
 
               return (
                 <div

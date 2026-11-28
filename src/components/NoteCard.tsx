@@ -42,6 +42,7 @@ import { DriveFileChips } from "@/components/drive/DriveFiles";
 import { CustomFieldsForm, CustomFieldsView } from "@/components/CustomFieldsRenderer";
 import { formatDisplayDatetime, toDateTimeLocal } from "@/lib/datetime";
 import { useLinkTitleSync } from "@/lib/linkTitles";
+import { appendTextToBlokContent, blokToPlainText, hasBlokContent, isBlokContent } from "@/lib/blokContent";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -180,7 +181,7 @@ export default function NoteCard({
       toast.error("Arşivlenmiş notlar düzenlenemez. Lütfen önce arşivden çıkarın.");
       return;
     }
-    if (!content.trim() && !title.trim()) {
+    if (!hasBlokContent(content) && !title.trim()) {
       toast.error("Not içeriği boş olamaz");
       return;
     }
@@ -266,13 +267,14 @@ export default function NoteCard({
       let updatedLocationId = note.location_id;
       let updatedContent = note.content || "";
 
+      const plainLower = blokToPlainText(updatedContent).toLowerCase();
       if (itemType === "tag") {
         const tagName = String(itemName).replace(/^#/, "").trim().toLowerCase();
         if (!updatedTags.includes(tagName)) {
           updatedTags.push(tagName);
         }
-        if (!updatedContent.toLowerCase().includes(`#${tagName}`)) {
-          updatedContent = updatedContent ? `${updatedContent}\n#${tagName}` : `#${tagName}`;
+        if (!plainLower.includes(`#${tagName}`)) {
+          updatedContent = appendTextToBlokContent(updatedContent, `#${tagName}`);
         }
         toast.success(`"#${tagName}" etiketi nota eklendi`);
       } else if (itemType === "person") {
@@ -280,8 +282,8 @@ export default function NoteCard({
         if (!updatedPeople.includes(personName)) {
           updatedPeople.push(personName);
         }
-        if (!updatedContent.toLowerCase().includes(`@${personName}`)) {
-          updatedContent = updatedContent ? `${updatedContent}\n@${personName}` : `@${personName}`;
+        if (!plainLower.includes(`@${personName}`)) {
+          updatedContent = appendTextToBlokContent(updatedContent, `@${personName}`);
         }
         toast.success(`"@${personName}" kişi bilgisi nota eklendi`);
       } else if (itemType === "location") {
@@ -289,17 +291,17 @@ export default function NoteCard({
         const locName = payload.name || payload.label || "Konum";
         updatedLocationId = locId;
         const locTag = `📍 ${locName}`;
-        if (!updatedContent.includes(locTag)) {
-          updatedContent = updatedContent ? `${updatedContent}\n${locTag}` : locTag;
+        if (!blokToPlainText(updatedContent).includes(locTag)) {
+          updatedContent = appendTextToBlokContent(updatedContent, locTag);
         }
         toast.success(`"${locName}" konumu nota eklendi`);
       } else if (itemType === "sticker") {
         const stickerContent = payload.content || itemName;
-        updatedContent = updatedContent ? `${updatedContent} ${stickerContent}` : stickerContent;
+        updatedContent = appendTextToBlokContent(updatedContent, String(stickerContent));
         toast.success(`"${stickerContent}" sticker/emoji nota eklendi`);
       } else if (itemType === "phrase") {
         const phraseText = payload.phrase || payload.content || itemName;
-        updatedContent = updatedContent ? `${updatedContent}\n${phraseText}` : phraseText;
+        updatedContent = appendTextToBlokContent(updatedContent, String(phraseText));
         toast.success(`"${itemName}" cümlesi nota eklendi`);
       } else {
         return;
@@ -820,11 +822,11 @@ export default function NoteCard({
                 </div>
               </div>
             </div>
-          ) : note.custom_fields?.content_mode === "mindmap" || /```mindmap\s*[\s\S]*?```/.test(note.content) ? (
+          ) : note.custom_fields?.content_mode === "mindmap" || (!isBlokContent(note.content) && /```mindmap\s*[\s\S]*?```/.test(note.content)) ? (
             <div className="mt-2">
               <MindmapViewer content={note.content} onEdit={() => setEditing(true)} height={260} />
             </div>
-          ) : note.custom_fields?.content_mode === "drawing" || /```drawing\s*[\s\S]*?```/.test(note.content) ? (
+          ) : note.custom_fields?.content_mode === "drawing" || (!isBlokContent(note.content) && /```drawing\s*[\s\S]*?```/.test(note.content)) ? (
             <div className="mt-2">
               <DrawingViewer content={note.content} onEdit={() => setEditing(true)} height={220} />
             </div>
