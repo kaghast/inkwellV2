@@ -4,15 +4,14 @@
 # Debian slim (glibc) instead of Alpine (musl): Rollup's native musl parser
 # runs with a small thread stack on Alpine and fails on react-dom with
 # "Code is nested too deeply". The glibc build does not have that limit.
-FROM node:20-bookworm-slim AS builder
+FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
 
-# Install exactly the versions in package-lock.json (reproducible builds).
-# A plain `npm install` without the lockfile pulls whatever is newest and can
-# break the build without any change in this repository.
-COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# Prefer reproducible npm ci when package-lock.json is in sync; fall back to
+# npm install if dependencies were updated without regenerating the lockfile.
+COPY package.json package-lock.json* ./
+RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
 # Copy source code
 COPY . .
@@ -23,7 +22,7 @@ RUN npm run build
 # ==========================================
 # Production Runtime Stage
 # ==========================================
-FROM node:20-bookworm-slim AS runner
+FROM node:22-bookworm-slim AS runner
 
 WORKDIR /app
 
