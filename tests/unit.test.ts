@@ -731,3 +731,66 @@ describe("iyzico client", () => {
     assert.equal(iyzicoConfig({ IYZICO_API_KEY: "k", IYZICO_SECRET_KEY: "s" })!.baseUrl, "https://sandbox-api.iyzipay.com");
   });
 });
+
+import {
+  cleanEnv,
+  resolveGoogleRedirectUri,
+  formatGoogleOAuthError,
+  verifyFirebaseIdToken,
+} from "../server/services/googleAuth";
+
+describe("google auth helpers", () => {
+  test("cleanEnv trims whitespace and matching quotes", () => {
+    assert.equal(cleanEnv('  "abc-123.apps.googleusercontent.com"  '), "abc-123.apps.googleusercontent.com");
+    assert.equal(cleanEnv("'secret-val'"), "secret-val");
+    assert.equal(cleanEnv("plain-value\n"), "plain-value");
+    assert.equal(cleanEnv(undefined), "");
+  });
+
+  test("resolveGoogleRedirectUri validates same-host callbacks and blocks foreign hosts", () => {
+    const req: any = {
+      headers: { "x-forwarded-host": "inkwell.cozomia.com", "x-forwarded-proto": "https" },
+      secure: true,
+    };
+    assert.equal(
+      resolveGoogleRedirectUri(req, "https://inkwell.cozomia.com/api/auth/google/callback/"),
+      "https://inkwell.cozomia.com/api/auth/google/callback"
+    );
+    assert.equal(
+      resolveGoogleRedirectUri(req, "https://evil.example/api/auth/google/callback"),
+      null
+    );
+    assert.equal(
+      resolveGoogleRedirectUri(req, "https://inkwell.cozomia.com/other/path"),
+      null
+    );
+    assert.equal(
+      resolveGoogleRedirectUri(req, undefined),
+      "https://inkwell.cozomia.com/api/auth/google/callback"
+    );
+  });
+
+  test("formatGoogleOAuthError produces clear Turkish diagnostics for invalid_* errors", () => {
+    assert.match(
+      formatGoogleOAuthError({ response: { data: { error: "invalid_client" } } }),
+      /invalid_client/
+    );
+    assert.match(
+      formatGoogleOAuthError({ response: { data: { error: "invalid_grant" } } }),
+      /invalid_grant/
+    );
+    assert.match(
+      formatGoogleOAuthError(
+        { response: { data: { error: "redirect_uri_mismatch" } } },
+        "https://inkwell.cozomia.com/api/auth/google/callback"
+      ),
+      /inkwell\.cozomia\.com\/api\/auth\/google\/callback/
+    );
+  });
+
+  test("verifyFirebaseIdToken rejects malformed or unsigned tokens", async () => {
+    await assert.rejects(() => verifyFirebaseIdToken("short", "demo-proj"));
+    await assert.rejects(() => verifyFirebaseIdToken("not.a.valid.jwt.at.all." + "x".repeat(50), "demo-proj"));
+  });
+});
+

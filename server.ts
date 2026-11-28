@@ -44,11 +44,22 @@ import { configureCapture, recoverCaptures } from "./server/services/capture";
 import { recordEvent } from "./server/services/analytics";
 import { scheduleEmbedding } from "./server/services/embeddings";
 import { SYSTEM_OBJECT_TYPES, isSystemTypeId } from "./src/lib/objectTypes";
+import { rateLimit } from "./server/lib/http";
+import {
+  googleClientConfig,
+  isServerGoogleOAuthConfigured,
+  getFirebaseProjectId,
+  isHttpsRequest,
+  resolveGoogleRedirectUri,
+  formatGoogleOAuthError,
+  verifyFirebaseIdToken,
+} from "./server/services/googleAuth";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const HOST = process.env.HOST || "0.0.0.0";
 const isProduction = process.env.NODE_ENV === "production" || fs.existsSync(path.resolve(__dirname, "dist", "index.html"));
@@ -87,11 +98,12 @@ initSecrets(JWT_SECRET);
 const ACCESS_TOKEN_MIN = 60 * 24; // 1 day
 const REFRESH_TOKEN_DAYS = 7;
 
-// Cookie SameSite policy. "lax" protects against CSRF; set COOKIE_SAMESITE=none
-// only when the frontend is served from a different site than the API.
-const COOKIE_SAMESITE: "lax" | "strict" | "none" = (() => {
-  const v = (process.env.COOKIE_SAMESITE || "lax").toLowerCase();
-  return v === "none" || v === "strict" ? v : "lax";
+// Cookie SameSite policy. When COOKIE_SAMESITE is explicitly set, honor it.
+// Otherwise default to "none" on HTTPS (works both top-level and inside iframes)
+// and "lax" on plain local HTTP.
+const EXPLICIT_COOKIE_SAMESITE: "lax" | "strict" | "none" | null = (() => {
+  const v = (process.env.COOKIE_SAMESITE || "").trim().toLowerCase();
+  return v === "none" || v === "strict" || v === "lax" ? v : null;
 })();
 
 app.disable("x-powered-by");
@@ -200,23 +212,27 @@ function createRefreshToken(userId: string): string {
   );
 }
 
-function setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
-  const cookieOpts = {
+function resolveCookieOptions(req?: Request) {
+  const https = req ? isHttpsRequest(req) : process.env.NODE_ENV === "production";
+  const sameSite: "lax" | "strict" | "none" = EXPLICIT_COOKIE_SAMESITE ?? (https ? "none" : "lax");
+  const secure = sameSite === "none" ? true : https;
+  return {
     httpOnly: true,
-    secure: true,
-    sameSite: COOKIE_SAMESITE,
+    secure,
+    sameSite,
     path: "/",
   };
+}
+
+function setAuthCookies(res: Response, accessToken: string, refreshToken: string, req?: Request) {
+  const cookieOpts = resolveCookieOptions(req);
   res.cookie("access_token", accessToken, { ...cookieOpts, maxAge: ACCESS_TOKEN_MIN * 60 * 1000 });
   res.cookie("refresh_token", refreshToken, { ...cookieOpts, maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000 });
 }
 
-function clearAuthCookies(res: Response) {
+function clearAuthCookies(res: Response, req?: Request) {
   const cookieOpts = {
-    httpOnly: true,
-    secure: true,
-    sameSite: COOKIE_SAMESITE,
-    path: "/",
+    ...resolveCookieOptions(req),
     maxAge: 0,
   };
   res.cookie("access_token", "", cookieOpts);
@@ -339,11 +355,8 @@ async function authMiddleware(req: AuthRequest, res: Response, next: NextFunctio
           req.user = u[0];
           const newAccessToken = createAccessToken(u[0].userId, u[0].email);
           res.cookie("access_token", newAccessToken, {
-            httpOnly: true,
-            secure: true,
-            sameSite: COOKIE_SAMESITE,
+            ...resolveCookieOptions(req),
             maxAge: ACCESS_TOKEN_MIN * 60 * 1000,
-            path: "/",
           });
           return next();
         }
@@ -853,7 +866,7 @@ api.post("/auth/register", async (req, res) => {
 
     const accessToken = createAccessToken(user_id, cleanEmail);
     const refreshToken = createRefreshToken(user_id);
-    setAuthCookies(res, accessToken, refreshToken);
+    setAuthCookies(res, accessToken, refreshToken, req);
     await recordEvent(user_id, "registered", { provider: "email" }, { once: true });
 
     const userOut = {
@@ -902,7 +915,7 @@ api.post("/auth/login", async (req, res) => {
     await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.userId, user.userId));
     const accessToken = createAccessToken(user.userId, cleanEmail);
     const refreshToken = createRefreshToken(user.userId);
-    setAuthCookies(res, accessToken, refreshToken);
+    setAuthCookies(res, accessToken, refreshToken, req);
 
     const userOut = {
       user_id: user.userId,
@@ -921,7 +934,7 @@ api.post("/auth/login", async (req, res) => {
 });
 
 api.post("/auth/logout", (req, res) => {
-  clearAuthCookies(res);
+  clearAuthCookies(res, req);
   res.json({ ok: true });
 });
 
@@ -1007,40 +1020,131 @@ api.post("/auth/google/session", async (req, res) => {
   }
 });
 
+class GoogleAccountDisabledError extends Error {}
+
+async function signInWithGoogleProfile(
+  profile: { email: string; name?: string | null; picture?: string | null },
+  req: Request,
+  res: Response
+) {
+  const cleanEmail = String(profile.email || "").toLowerCase().trim();
+  if (!cleanEmail) {
+    throw new Error("Google hesabından e-posta bilgisi alınamadı");
+  }
+  const cleanName = typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "";
+  const cleanPicture = typeof profile.picture === "string" && profile.picture.trim() ? profile.picture.trim() : null;
+
+  const found = await db.select().from(users).where(eq(users.email, cleanEmail)).limit(1);
+  let user = found[0];
+
+  if (user) {
+    if (user.disabled) {
+      throw new GoogleAccountDisabledError("Hesabın devre dışı bırakıldı. Destek için yöneticiyle iletişime geç.");
+    }
+    const nextName = cleanName || user.name;
+    const nextPicture = cleanPicture || user.picture;
+    await db
+      .update(users)
+      .set({
+        name: nextName,
+        picture: nextPicture,
+        lastLoginAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(users.userId, user.userId));
+    user = { ...user, name: nextName, picture: nextPicture };
+  } else {
+    const user_id = genId("user");
+    const displayName = cleanName || cleanEmail.split("@")[0];
+    await db.insert(users).values({
+      userId: user_id,
+      email: cleanEmail,
+      name: displayName,
+      picture: cleanPicture,
+      authProvider: "google",
+      lastLoginAt: new Date(),
+    });
+    await recordEvent(user_id, "registered", { provider: "google" }, { once: true });
+    user = (await db.select().from(users).where(eq(users.userId, user_id)).limit(1))[0];
+  }
+
+  const newAccessToken = createAccessToken(user.userId, user.email);
+  const newRefreshToken = createRefreshToken(user.userId);
+  setAuthCookies(res, newAccessToken, newRefreshToken, req);
+
+  return {
+    user_id: user.userId,
+    email: user.email,
+    name: user.name,
+    picture: user.picture,
+    auth_provider: user.authProvider,
+    token: newAccessToken,
+    access_token: newAccessToken,
+  };
+}
+
+// Public Google auth capabilities (no secrets exposed)
+api.get("/auth/google/config", (req, res) => {
+  res.json({
+    oauth_configured: isServerGoogleOAuthConfigured(),
+    firebase_configured: Boolean(getFirebaseProjectId()),
+    redirect_uri: resolveGoogleRedirectUri(req, undefined, CORS_ORIGINS),
+  });
+});
+
+// Firebase Auth Google Sign-In: verifies Google-signed Firebase ID token (RS256)
+api.post("/auth/google/firebase", rateLimit("google-firebase-auth", 30), async (req, res) => {
+  const idToken = typeof req.body?.idToken === "string" ? req.body.idToken.trim() : "";
+  if (!idToken) {
+    return res.status(400).json({ detail: "Google kimlik belirteci eksik" });
+  }
+  if (!getFirebaseProjectId()) {
+    return res.status(503).json({ detail: "Firebase ile Google girişi bu sunucuda yapılandırılmamış" });
+  }
+  try {
+    const profile = await verifyFirebaseIdToken(idToken);
+    const userOut = await signInWithGoogleProfile(profile, req, res);
+    return res.json(userOut);
+  } catch (err: any) {
+    if (err instanceof GoogleAccountDisabledError) {
+      return res.status(403).json({ detail: err.message });
+    }
+    console.warn("Firebase Google sign-in verification failed:", err?.message || err);
+    return res.status(401).json({ detail: err?.message || "Google oturumu doğrulanamadı" });
+  }
+});
+
 // Google OAuth 2.0 Start URL
 api.get("/auth/google/url", (req, res) => {
-  const clientId = process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || "";
+  const { clientId, clientSecret } = googleClientConfig();
   // Without credentials Google answers "400 invalid_request" (empty client_id) and the
   // code exchange would fail anyway, so say so here instead of sending the user there.
-  if (!clientId.trim() || !(process.env.GOOGLE_CLIENT_SECRET || "").trim()) {
+  if (!clientId || !clientSecret) {
     return res.status(503).json({
       detail:
         "Google ile giriş bu sunucuda yapılandırılmamış. .env dosyasına GOOGLE_CLIENT_ID ve GOOGLE_CLIENT_SECRET ekleyip sunucuyu yeniden başlatın.",
     });
   }
-  const requestedRedirect = req.query.redirect_uri as string;
-
-  let redirectUri = requestedRedirect;
+  const requestedRedirect = typeof req.query.redirect_uri === "string" ? req.query.redirect_uri : undefined;
+  const redirectUri = resolveGoogleRedirectUri(req, requestedRedirect, CORS_ORIGINS);
   if (!redirectUri) {
-    const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost:3000";
-    const proto = req.headers["x-forwarded-proto"] || "http";
-    redirectUri = `${proto}://${host}/api/auth/google/callback`;
-  }
-  if (!/^https?:\/\/[^/\s]+\/(api\/)?auth\/google\/callback\/?$/.test(redirectUri)) {
     return res.status(400).json({ detail: "Geçersiz yönlendirme adresi" });
   }
 
   // Google requires the token exchange to repeat the exact redirect_uri used here.
   // Behind a proxy (Coolify/Traefik) the callback cannot reliably rebuild it from
   // request headers, so carry it in a signed, short-lived state value.
-  const state = jwt.sign({ purpose: "google_login", redirectUri }, JWT_SECRET, { expiresIn: "15m" });
+  const state = jwt.sign(
+    { purpose: "google_login", redirectUri, nonce: crypto.randomBytes(12).toString("hex") },
+    JWT_SECRET,
+    { expiresIn: "15m" }
+  );
 
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: "code",
     scope: "openid email profile",
-    access_type: "offline",
     prompt: "select_account",
     state,
   });
@@ -1049,81 +1153,92 @@ api.get("/auth/google/url", (req, res) => {
   res.json({ url, client_id: clientId, redirect_uri: redirectUri });
 });
 
+function renderOAuthCallbackError(res: Response, message: string, status = 200) {
+  return res.status(status).send(`
+    <!DOCTYPE html>
+    <html>
+      <head><meta charset="utf-8"><title>Google Giriş Hatası</title></head>
+      <body style="font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #FAF9F6; padding: 24px;">
+        <div style="max-width: 480px; text-align: center;">
+          <p style="font-size: 15px; color: #333;">Google ile giriş yapılırken bir hata oluştu: ${escapeHtml(message)}</p>
+        </div>
+        <script>
+          if (window.opener) {
+            window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${jsonForScript(String(message))} }, window.location.origin);
+            window.close();
+          } else {
+            window.location.href = '/login?error=' + encodeURIComponent(${jsonForScript(String(message))});
+          }
+        </script>
+      </body>
+    </html>
+  `);
+}
+
 async function handleGoogleOAuthCallback(req: Request, res: Response) {
-  // Calendar connections reuse this callback URL; their state is a signed token.
+  // Calendar / Drive connections reuse this callback URL; their state is a signed token.
   const gcalState = readGcalState(req.query.state);
   if (gcalState) return handleGcalCallback(req, res, gcalState);
 
-  const { code, error } = req.query;
+  const { code, error, error_description } = req.query;
   if (error) {
-    return res.send(`
-      <!DOCTYPE html>
-      <html>
-        <body>
-          <script>
-            if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${jsonForScript(String(error))} }, window.location.origin);
-              window.close();
-            } else {
-              window.location.href = '/login?error=' + encodeURIComponent(${jsonForScript(String(error))});
-            }
-          </script>
-          <p>Giriş iptal edildi veya bir hata oluştu: ${escapeHtml(error)}</p>
-        </body>
-      </html>
-    `);
+    const formatted = formatGoogleOAuthError({
+      response: { data: { error: String(error), error_description: String(error_description || "") } },
+    });
+    return renderOAuthCallbackError(res, formatted);
   }
 
   if (!code || typeof code !== "string") {
-    return res.status(400).send("Geçersiz yetkilendirme kodu (Authorization code is missing)");
+    return renderOAuthCallbackError(res, "Geçersiz yetkilendirme kodu (Authorization code is missing)", 400);
   }
 
-  const clientId = process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || "";
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET || "";
+  const { clientId, clientSecret } = googleClientConfig();
+  if (!clientId || !clientSecret) {
+    return renderOAuthCallbackError(
+      res,
+      "Google OAuth sunucuda yapılandırılmamış (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).",
+      503
+    );
+  }
 
-  // Proxies may send comma-separated lists ("https,http"); the first entry is the client's.
-  const firstHeader = (v: unknown) => String(Array.isArray(v) ? v[0] : v || "").split(",")[0].trim();
-  const host = firstHeader(req.headers["x-forwarded-host"]) || firstHeader(req.headers.host) || "localhost:3000";
-  const proto = firstHeader(req.headers["x-forwarded-proto"]) || (req.secure ? "https" : "http");
-  const cleanPath = ((req.baseUrl || "") + req.path).replace(/\/+$/, "") || "/api/auth/google/callback";
-
-  let redirectUri = `${proto}://${host}${cleanPath}`;
-  let signedLoginState = false;
+  let redirectUri: string | null = null;
   if (typeof req.query.state === "string" && req.query.state.startsWith("eyJ")) {
     try {
       const p = jwt.verify(req.query.state, JWT_SECRET) as any;
       if (p?.purpose === "google_login" && typeof p.redirectUri === "string") {
         redirectUri = p.redirectUri;
-        signedLoginState = true;
       }
     } catch {
-      /* expired or not ours: fall back to the request-derived address */
+      return renderOAuthCallbackError(
+        res,
+        "Oturum doğrulama süresi doldu veya geçersiz state parametresi. Lütfen tekrar giriş yapın.",
+        400
+      );
     }
   }
-  if (!signedLoginState && req.query.state && typeof req.query.state === "string") {
-    try {
-      const parsedState = JSON.parse(decodeURIComponent(req.query.state));
-      if (parsedState?.redirectUri) {
-        redirectUri = parsedState.redirectUri;
-      }
-    } catch {
-      if (req.query.state.startsWith("http")) {
-        redirectUri = req.query.state;
-      }
-    }
+  if (!redirectUri) {
+    return renderOAuthCallbackError(
+      res,
+      "Geçersiz veya eksik OAuth state parametresi. Lütfen giriş sayfasından tekrar deneyin.",
+      400
+    );
   }
 
   try {
-    const tokenRes = await axios.post("https://oauth2.googleapis.com/token", new URLSearchParams({
-      code,
-      client_id: clientId,
-      client_secret: clientSecret,
-      redirect_uri: redirectUri,
-      grant_type: "authorization_code",
-    }).toString(), {
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      timeout: 10000,
-    });
+    const tokenRes = await axios.post(
+      "https://oauth2.googleapis.com/token",
+      new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: "authorization_code",
+      }).toString(),
+      {
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        timeout: 10000,
+      }
+    );
 
     const { access_token } = tokenRes.data;
     const profileRes = await axios.get("https://www.googleapis.com/oauth2/v2/userinfo", {
@@ -1131,56 +1246,24 @@ async function handleGoogleOAuthCallback(req: Request, res: Response) {
       timeout: 10000,
     });
 
-    const { email, name, picture } = profileRes.data;
-    if (!email) {
-      throw new Error("Google hesabından e-posta bilgisi alınamadı");
-    }
-
-    const cleanEmail = email.toLowerCase().trim();
-    const found = await db.select().from(users).where(eq(users.email, cleanEmail)).limit(1);
-    let user = found[0];
-
-    if (user) {
-      await db.update(users).set({
-        name: name || user.name,
-        picture: picture || user.picture,
-      }).where(eq(users.userId, user.userId));
-    } else {
-      const user_id = genId("user");
-      await db.insert(users).values({
-        userId: user_id,
-        email,
-        name: name || cleanEmail.split("@")[0],
-        picture: picture || null,
-        authProvider: "google",
-      });
-      user = (await db.select().from(users).where(eq(users.userId, user_id)).limit(1))[0];
-    }
-
-    const newAccessToken = createAccessToken(user.userId, user.email);
-    const newRefreshToken = createRefreshToken(user.userId);
-    setAuthCookies(res, newAccessToken, newRefreshToken);
-
-    const userOutWithToken = {
-      user_id: user.userId,
-      email: user.email,
-      name: user.name,
-      picture: user.picture,
-      auth_provider: user.authProvider,
-      token: newAccessToken,
-      access_token: newAccessToken,
-    };
+    const { email, name, picture } = profileRes.data || {};
+    const userOutWithToken = await signInWithGoogleProfile({ email, name, picture }, req, res);
 
     return res.send(`
       <!DOCTYPE html>
       <html>
-        <head><title>Giriş Yapılıyor...</title></head>
-        <body style="font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #FAF9F6;">
+        <head><meta charset="utf-8"><title>Giriş Yapılıyor...</title></head>
+        <body style="font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #FAF9F6;">
           <div style="text-align: center;">
-            <p style="font-size: 18px; color: #333;">Google ile giriş başarılı. Yönlendiriliyorsunuz...</p>
+            <p style="font-size: 16px; color: #333;">Google ile giriş başarılı. Yönlendiriliyorsunuz...</p>
           </div>
           <script>
             const user = ${jsonForScript(userOutWithToken)};
+            try {
+              if (user && user.token) {
+                window.localStorage.setItem('inkwell_token', user.token);
+              }
+            } catch (e) {}
             if (window.opener) {
               // Only deliver the token to a window on our own origin.
               window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', user }, window.location.origin);
@@ -1193,28 +1276,13 @@ async function handleGoogleOAuthCallback(req: Request, res: Response) {
       </html>
     `);
   } catch (err: any) {
+    if (err instanceof GoogleAccountDisabledError) {
+      return renderOAuthCallbackError(res, err.message, 403);
+    }
     const g = err?.response?.data || {};
-    console.error("Google OAuth token exchange error:", g.error ? g : err?.message, "redirect_uri:", redirectUri, "signed state:", signedLoginState);
-    // Google often says only "Bad Request"; show its error code too so the cause is visible.
-    const errMsg = g.error
-      ? `Google: ${g.error}${g.error_description && g.error_description !== g.error ? ` (${g.error_description})` : ""}`
-      : err?.message || "OAuth error";
-    return res.send(`
-      <!DOCTYPE html>
-      <html>
-        <body>
-          <script>
-            if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${jsonForScript(String(errMsg))} }, window.location.origin);
-              window.close();
-            } else {
-              window.location.href = '/login?error=' + encodeURIComponent(${jsonForScript(String(errMsg))});
-            }
-          </script>
-          <p>Google ile giriş yapılırken bir hata oluştu: ${escapeHtml(errMsg)}</p>
-        </body>
-      </html>
-    `);
+    console.error("Google OAuth token exchange error:", g.error ? g : err?.message, "redirect_uri:", redirectUri);
+    const errMsg = formatGoogleOAuthError(err, redirectUri);
+    return renderOAuthCallbackError(res, errMsg);
   }
 }
 
@@ -1245,18 +1313,9 @@ function enabledScopes(row: { scopes?: string | null } | undefined): string[] {
   return enabled.length > 0 || list.length > 0 ? enabled : [GCAL_READ_SCOPE];
 }
 
-function googleClientConfig() {
-  return {
-    clientId: process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || "",
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
-  };
-}
-
 /** Same callback URL as Google sign-in, so no extra redirect URI has to be registered. */
 function googleCallbackUrl(req: Request): string {
-  const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost:3000";
-  const proto = req.headers["x-forwarded-proto"] || (req.secure ? "https" : "http");
-  return `${String(proto).split(",")[0].trim()}://${String(host).split(",")[0].trim()}/api/auth/google/callback`;
+  return resolveGoogleRedirectUri(req, undefined, CORS_ORIGINS) || "http://localhost:3000/api/auth/google/callback";
 }
 
 class GcalReconnectError extends Error {}

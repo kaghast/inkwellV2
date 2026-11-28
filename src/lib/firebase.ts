@@ -22,6 +22,22 @@ googleServicesProvider.setCustomParameters({
   access_type: "offline",
 });
 
+// Lightweight provider dedicated to Google Sign-In (basic profile & email only)
+const googleSignInProvider = new GoogleAuthProvider();
+googleSignInProvider.setCustomParameters({
+  prompt: "select_account",
+});
+
+export function isFirebaseAuthConfigured(): boolean {
+  const cfg = firebaseConfig as Record<string, string | undefined>;
+  return Boolean(
+    cfg?.apiKey &&
+      cfg?.projectId &&
+      cfg.projectId !== "remixed-project-id" &&
+      cfg?.authDomain
+  );
+}
+
 // Cache the access token in memory (never in localStorage per security guidelines)
 let cachedGoogleAccessToken: string | null = null;
 let cachedFirebaseUser: FirebaseUser | null = null;
@@ -33,6 +49,50 @@ onAuthStateChanged(auth, async (user) => {
     cachedGoogleAccessToken = null;
   }
 });
+
+/**
+ * Sign in with Google via Firebase Auth popup and return a verified ID token
+ * to exchange for an Inkwell server session.
+ */
+export async function signInWithGoogleFirebase(): Promise<{
+  idToken: string;
+  email: string | null;
+  name: string | null;
+  picture: string | null;
+}> {
+  try {
+    const result = await signInWithPopup(auth, googleSignInProvider);
+    const idToken = await result.user.getIdToken(true);
+    cachedFirebaseUser = result.user;
+    return {
+      idToken,
+      email: result.user.email,
+      name: result.user.displayName,
+      picture: result.user.photoURL,
+    };
+  } catch (error: any) {
+    const code = String(error?.code || "");
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      throw new Error("Google giriş penceresi kapatıldı.");
+    }
+    if (code === "auth/popup-blocked") {
+      throw new Error("Tarayıcı açılır pencereyi engelledi. Lütfen bu site için açılır pencerelere izin verin.");
+    }
+    if (code === "auth/unauthorized-domain" || error?.message?.includes("unauthorized-domain")) {
+      const currentHost = typeof window !== "undefined" ? window.location.hostname : "bu alan adı";
+      throw new Error(
+        `'${currentHost}' alan adı Firebase Console > Authentication > Settings > Authorized domains listesinde tanımlı değil.`
+      );
+    }
+    if (code === "auth/operation-not-allowed") {
+      throw new Error("Firebase Console > Authentication > Sign-in method bölümünde Google sağlayıcısı etkinleştirilmemiş.");
+    }
+    if (code === "auth/invalid-api-key") {
+      throw new Error("Firebase API anahtarı geçersiz. firebase-applet-config.json dosyasını kontrol edin.");
+    }
+    throw error;
+  }
+}
 
 /**
  * Sign in or re-authenticate with Google using popup to obtain Google Drive and Calendar OAuth access token
