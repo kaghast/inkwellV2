@@ -20,7 +20,7 @@ const ORIGIN_LABEL: Record<Relation["origin"], string> = {
 /**
  * Typed relations of one object: outgoing and incoming (backlinks), grouped by
  * label. Wikilink relations mirror the text and are edited there. Also hosts
- * the object's Space (Bölüm) picker.
+ * the object's Space (Çalışma Alanı) picker.
  */
 export default function ObjectRelationsPanel({ noteId, spaceId, onSpaceChange }: { noteId: string; spaceId?: string | null; onSpaceChange?: (id: string) => void }) {
   const { spaces, refreshSpaces } = useWorkspace();
@@ -112,7 +112,7 @@ export default function ObjectRelationsPanel({ noteId, spaceId, onSpaceChange }:
       await wsApi.moveToSpace(noteId, id);
       onSpaceChange?.(id);
       refreshSpaces();
-      toast.success("Bölüm değiştirildi");
+      toast.success("Çalışma alanı değiştirildi");
     } catch (e) {
       toast.error(formatApiError(e));
     }
@@ -127,7 +127,7 @@ export default function ObjectRelationsPanel({ noteId, spaceId, onSpaceChange }:
         <div className="ml-auto flex items-center gap-2">
           {spaces.length > 0 && (
             <label className="flex items-center gap-1 text-xs text-muted-foreground">
-              Bölüm
+              Çalışma alanı
               <select
                 value={spaceId || spaces.find((s) => s.is_default)?.space_id}
                 onChange={(e) => moveSpace(e.target.value)}

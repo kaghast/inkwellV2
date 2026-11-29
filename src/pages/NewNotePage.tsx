@@ -12,7 +12,7 @@ import { rememberRecentAreas } from "@/lib/areas";
 import { CustomFieldsForm } from "@/components/CustomFieldsRenderer";
 import EncryptNoteDialog from "@/components/EncryptNoteDialog";
 import { toDateTimeLocal } from "@/lib/datetime";
-import { appendTextToBlokContent, blokToPlainText, hasBlokContent } from "@/lib/blokContent";
+import { hasBlokContent, type SidebarDropItem } from "@/lib/blokContent";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -29,10 +29,12 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
 import type { Note, LocationItem, NoteType, Category, DriveFileRef } from "@/types";
 
 export default function NewNotePage() {
   const navigate = useNavigate();
+  const { activeSpace, activeSpaceId, refreshSpaces } = useWorkspace();
   // Prefill from links such as /new?date=2026-11-16&period=week (calendar week number / month title)
   const [searchParams] = useSearchParams();
   const dateParam = searchParams.get("date") || "";
@@ -100,7 +102,7 @@ export default function NewNotePage() {
     };
     window.addEventListener("keydown", handleKey, true);
     return () => window.removeEventListener("keydown", handleKey, true);
-  }, [fullFocus, title, content, dateTime, locationId, categoryId, noteTypeId, customFields, isEncrypted, passwordHash, savedNoteId, areaIds, period, driveFiles]);
+  }, [fullFocus, title, content, dateTime, locationId, categoryId, noteTypeId, customFields, isEncrypted, passwordHash, savedNoteId, areaIds, period, driveFiles, activeSpaceId]);
 
   const currentType = noteTypes.find((t) => t.type_id === noteTypeId);
 
@@ -131,6 +133,7 @@ export default function NewNotePage() {
         password_hash: passwordHash,
         area_ids: areaIds,
         drive_files: driveFiles,
+        ...(activeSpaceId ? { space_id: activeSpaceId } : {}),
       };
       rememberRecentAreas(areaIds);
 
@@ -148,7 +151,14 @@ export default function NewNotePage() {
         const targetSlug = res.data.slug || res.data.note_id;
         setSavedNoteId(createdId);
         setSavedNoteSlug(targetSlug);
-        toast.success(keepAdding ? "Not kaydedildi (Ekleme/Düzenleme devam ediyor)" : "Yeni not başarıyla oluşturuldu");
+        refreshSpaces();
+        toast.success(
+          keepAdding
+            ? "Not kaydedildi (Ekleme/Düzenleme devam ediyor)"
+            : activeSpace
+              ? `Yeni not "${activeSpace.name}" çalışma alanına eklendi`
+              : "Yeni not başarıyla oluşturuldu"
+        );
         if (keepAdding) {
           window.history.replaceState(null, "", `/note/${targetSlug}?edit=true`);
         } else {
@@ -162,73 +172,15 @@ export default function NewNotePage() {
     }
   };
 
-  const [isDragOver, setIsDragOver] = useState(false);
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!isDragOver) setIsDragOver(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-
-    const rawData = e.dataTransfer.getData("application/json");
-    if (!rawData) return;
-
-    try {
-      const payload = JSON.parse(rawData);
-      const itemType = payload.type || payload.filterType;
-      const itemName = payload.name || payload.label || payload.filterValue || payload.itemId;
-
-      if (!itemName) return;
-
-      const plainLower = blokToPlainText(content).toLowerCase();
-      if (itemType === "tag") {
-        const tagName = String(itemName).replace(/^#/, "").trim().toLowerCase();
-        const tagStr = `#${tagName}`;
-        if (!plainLower.includes(tagStr)) {
-          setContent((prev) => appendTextToBlokContent(prev, tagStr));
-        }
-        toast.success(`"#${tagName}" etiketi eklendi`);
-      } else if (itemType === "person") {
-        const personName = String(itemName).replace(/^@/, "").trim().toLowerCase();
-        const personStr = `@${personName}`;
-        if (!plainLower.includes(personStr)) {
-          setContent((prev) => appendTextToBlokContent(prev, personStr));
-        }
-        toast.success(`"@${personName}" kişi bilgisi eklendi`);
-      } else if (itemType === "location") {
-        const locId = payload.location_id || payload.itemId;
-        const locName = payload.name || payload.label || "Konum";
-        setLocationId(locId);
-        const foundLoc = locations.find((l) => l.location_id === locId) || ({ location_id: locId, name: locName } as LocationItem);
-        setLoc(foundLoc);
-        const locTag = `📍 ${locName}`;
-        if (!blokToPlainText(content).includes(locTag)) {
-          setContent((prev) => appendTextToBlokContent(prev, locTag));
-        }
-        toast.success(`"${locName}" konumu eklendi`);
-      } else if (itemType === "sticker") {
-        const stickerContent = payload.content || itemName;
-        setContent((prev) => appendTextToBlokContent(prev, String(stickerContent)));
-        toast.success(`"${stickerContent}" sticker/emoji eklendi`);
-      } else if (itemType === "phrase") {
-        const phraseText = payload.phrase || payload.content || itemName;
-        setContent((prev) => appendTextToBlokContent(prev, String(phraseText)));
-        toast.success(`"${itemName}" cümlesi eklendi`);
-      }
-    } catch (err) {
-      console.warn("Drop on new note page failed:", err);
+  const handleEditorSidebarItemDropped = (item: SidebarDropItem) => {
+    if (item.type === "location" && item.id && !locationId) {
+      setLocationId(item.id);
+      const foundLoc =
+        locations.find((l) => l.location_id === item.id) ||
+        ({ location_id: item.id, name: item.label } as LocationItem);
+      setLoc(foundLoc);
     }
+    toast.success(`"${item.text || item.label}" bloğa eklendi`);
   };
 
   return (
@@ -238,14 +190,11 @@ export default function NewNotePage() {
       {/* Main Container with desktop left padding for menubar */}
       <div className="pt-14 lg:pl-16 flex-1 flex flex-col min-w-0">
         <main
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
           className={`min-w-0 w-full mx-auto px-4 pt-3 pb-24 sm:p-6 lg:p-10 transition-all ${
             fullFocus
               ? "fixed inset-0 z-50 bg-background overflow-y-auto p-4 sm:p-6 lg:p-12 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
               : "max-w-4xl"
-          } ${isDragOver ? "ring-2 ring-primary/40 border border-primary bg-primary/5 shadow-lg rounded-2xl" : ""}`}
+          }`}
         >
           {/* Sticky Mobile / Standard Desktop Top Bar */}
           <div className="sticky top-14 lg:static z-20 -mx-4 px-4 sm:mx-0 sm:px-0 py-2.5 sm:py-0 sm:pb-4 mb-4 sm:mb-6 border-b border-border/80 bg-background/95 backdrop-blur-md lg:bg-transparent lg:backdrop-blur-none flex items-center justify-between gap-2">
@@ -266,6 +215,20 @@ export default function NewNotePage() {
               <span className="font-serif font-bold text-base sm:text-xl text-foreground truncate">
                 Yeni Not
               </span>
+
+              {activeSpace && (
+                <span
+                  className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground bg-secondary/70 border border-border/70 px-2 py-0.5 rounded-md shrink-0"
+                  title={`Aktif çalışma alanı: ${activeSpace.name}`}
+                  data-testid="new-note-active-space"
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: activeSpace.color || "#6366f1" }}
+                  />
+                  <span className="max-w-[140px] truncate">{activeSpace.name}</span>
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -441,6 +404,7 @@ export default function NewNotePage() {
               title={title}
               onTitleChange={setTitle}
               onSubmit={() => handleSave(true)}
+              onSidebarItemDropped={handleEditorSidebarItemDropped}
               borderless
               minHeight={360}
             />

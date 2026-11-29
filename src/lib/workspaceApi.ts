@@ -445,11 +445,15 @@ export interface BulletHit {
 
 export interface HabitRow {
   habit_id: string;
+  tag_id?: string;
   name: string;
   color: string | null;
   archived: boolean;
+  custom_field?: { valueType: "boolean" | "number"; name?: string; unit?: string } | null;
   done_days: string[];
+  day_values?: Record<string, number>;
   month_count: number;
+  month_total?: number;
   current: number;
   longest: number;
 }
@@ -486,10 +490,25 @@ export interface ReviewData {
 export const habitApi = {
   month: (month: string, today: string, all = false) =>
     api.get("/journal/habits", { params: { month, today, ...(all ? { all: "1" } : {}) } }).then((r) => r.data as HabitMonthData),
-  create: (name: string) => api.post("/journal/habits", { name }).then((r) => r.data as { habit_id: string; name: string }),
-  update: (id: string, body: { name?: string; archived?: boolean; color?: string | null }) => api.put(`/journal/habits/${id}`, body).then((r) => r.data),
+  create: (
+    name: string,
+    custom_field?: { valueType: "boolean" | "number"; name?: string; unit?: string } | null
+  ) =>
+    api
+      .post("/journal/habits", { name, ...(custom_field ? { custom_field } : {}) })
+      .then((r) => r.data as { habit_id: string; tag_id?: string; name: string }),
+  update: (
+    id: string,
+    body: {
+      name?: string;
+      archived?: boolean;
+      color?: string | null;
+      custom_field?: { valueType: "boolean" | "number"; name?: string; unit?: string } | null;
+    }
+  ) => api.put(`/journal/habits/${id}`, body).then((r) => r.data),
   remove: (id: string) => api.delete(`/journal/habits/${id}`).then((r) => r.data),
-  setDay: (id: string, day: string, done: boolean) => api.put(`/journal/habits/${id}/days/${day}`, { done }).then((r) => r.data),
+  setDay: (id: string, day: string, done: boolean, value?: number | null) =>
+    api.put(`/journal/habits/${id}/days/${day}`, { done, ...(value !== undefined ? { value } : {}) }).then((r) => r.data),
   rate: (day: string, body: { mood?: number | null; energy?: number | null }) => api.put(`/journal/ratings/${day}`, body).then((r) => r.data),
   review: (month: string, today: string) => api.post("/journal/review", { month, today }).then((r) => r.data as ReviewData),
 };

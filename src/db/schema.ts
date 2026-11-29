@@ -72,12 +72,22 @@ export const categories = pgTable('categories', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-// Tags table
+export interface TagCustomFieldRow {
+  valueType: 'boolean' | 'number';
+  name?: string;
+  unit?: string;
+}
+
+// Tags table (also stores habit and timelog typed tags — no separate table)
 export const tags = pgTable('tags', {
   tagId: text('tag_id').primaryKey(),
   userId: text('user_id').references(() => users.userId, { onDelete: 'cascade' }).notNull(),
   name: text('name').notNull(),
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
+  tagType: text('tag_type').default('plain').notNull(), // 'plain' | 'habit' | 'timelog'
+  customField: jsonb('custom_field').$type<TagCustomFieldRow | null>(),
+  color: text('color'),
+  archived: boolean('archived').default(false).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

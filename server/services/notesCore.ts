@@ -7,6 +7,7 @@ import type { DriveFileRef } from "../../src/db/schema";
 import { db, tags, people, reminders, noteVersions } from "../../src/db/index";
 import { periodStart, type NotePeriod } from "../../src/lib/period";
 import { blokToPlainText, isBlokContent, parseBlokContent } from "../../src/lib/blokContent";
+import { TAG_WITH_VALUE_RE, extractTagNamesFromText } from "../../src/lib/tagValues";
 
 export function genId(prefix: string): string {
   // Cryptographically random IDs: some IDs (e.g. file IDs) act as unguessable URLs.
@@ -16,8 +17,8 @@ export function genId(prefix: string): string {
 // ---------------------------------------------------------------------------
 // Helpers & Regex
 // ---------------------------------------------------------------------------
-export const TAG_RE = /(?<!\S)#([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?!\S)/gu;
-export const MENTION_RE = /(?<!\S)@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?!\S)/gu;
+export const TAG_RE = TAG_WITH_VALUE_RE;
+export const MENTION_RE = /(?<!\S)@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?=$|[\s.,;:!?\]})"'])/gu;
 export const REMINDER_RE = /```reminder\s*\n([^\n]+)\n([\s\S]*?)\n?```/gi;
 
 export function extractTags(content: string): string[] {
@@ -25,14 +26,7 @@ export function extractTags(content: string): string[] {
   const cleanContent = isBlokContent(content)
     ? blokToPlainText(content, { includeCode: false })
     : (content || "").replace(/```[\s\S]*?```/g, "");
-  const extracted: string[] = [];
-  const re = new RegExp(TAG_RE.source, "gu");
-  let m;
-  while ((m = re.exec(cleanContent)) !== null) {
-    const t = m[1].toLowerCase();
-    if (!extracted.includes(t)) extracted.push(t);
-  }
-  return extracted;
+  return extractTagNamesFromText(cleanContent);
 }
 
 export function extractPeople(content: string): string[] {

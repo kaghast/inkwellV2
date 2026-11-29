@@ -43,7 +43,7 @@ interface Item {
 
 export default function CommandPalette() {
   const navigate = useNavigate();
-  const { paletteOpen, paletteMode, closePalette, focusCapture, openTemplate, spaces, typeById, templates } = useWorkspace();
+  const { paletteOpen, paletteMode, closePalette, focusCapture, openTemplate, spaces, activeSpaceId, setActiveSpaceId, refreshSpaces, typeById, templates } = useWorkspace();
   const [q, setQ] = useState("");
   const [mode, setMode] = useState(paletteMode);
   const [results, setResults] = useState<SearchResult | null>(null);
@@ -133,7 +133,7 @@ export default function CommandPalette() {
       { id: "g-habits", label: "Alışkanlıklar", icon: CalendarRange, keywords: "defter alışkanlık habit tracker ruh hali mood enerji", run: go("/journal/habits") },
       { id: "g-collections", label: "Koleksiyonlar", icon: Layers, keywords: "defter liste collection", run: go("/journal/collections") },
       { id: "g-journal", label: "Dizin (defter)", icon: FileText, keywords: "defter index içindekiler", run: go("/journal") },
-      { id: "g-spaces", label: "Bölümler", hint: "G S", icon: Layers, run: go("/spaces") },
+      { id: "g-spaces", label: "Çalışma Alanları", hint: "G S", icon: Layers, keywords: "çalışma alanları spaces bölüm ayar", run: go("/settings?tab=spaces") },
       { id: "g-feed", label: "Günlük akış", icon: Calendar, run: go("/feed") },
       { id: "g-timeline", label: "Zaman çizelgesi", icon: CalendarRange, run: go("/timeline") },
       { id: "g-areas", label: "Alan haritası", icon: Network, run: go("/graph") },
@@ -143,10 +143,19 @@ export default function CommandPalette() {
       { id: "g-types", label: "Nesne tipleri", icon: Boxes, run: go("/settings?tab=note_types") },
       { id: "g-ai", label: "Yapay zeka ayarları", icon: Sparkles, run: go("/settings?tab=ai") },
       { id: "g-settings", label: "Ayarlar", icon: Settings, run: go("/settings") },
-      ...spaces.filter((s) => !s.archived).map((s) => ({ id: `space-${s.space_id}`, label: `Bölüm: ${s.name}`, icon: Layers, run: go(`/spaces/${s.space_id}`) })),
+      ...spaces.filter((s) => !s.archived).map((s) => ({
+        id: `space-${s.space_id}`,
+        label: `Çalışma Alanı: ${s.name}`,
+        icon: Layers,
+        run: () => {
+          setActiveSpaceId(s.space_id);
+          toast.success(`Aktif çalışma alanı: ${s.name}`);
+          closePalette();
+        },
+      })),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [spaces]
+    [spaces, setActiveSpaceId]
   );
 
   const match = (i: Item) => !query || fold(`${i.label} ${i.keywords || ""}`).includes(fold(query));
@@ -158,8 +167,9 @@ export default function CommandPalette() {
     if (!title) return;
     closePalette();
     try {
-      const r = await wsApi.capture({ text: title, mode: "direct", type_id: "type_card", source: "palette" });
+      const r = await wsApi.capture({ text: title, mode: "direct", type_id: "type_card", source: "palette", space_id: activeSpaceId || undefined });
       notifyInboxChanged();
+      refreshSpaces();
       toast.success("Görev oluşturuldu", { action: { label: "Aç", onClick: () => navigate(objectPath({ slug: r.slug, note_id: r.object_id })) } });
     } catch (e) {
       toast.error(formatApiError(e));

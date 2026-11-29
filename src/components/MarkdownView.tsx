@@ -26,8 +26,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-const TAG_RE = /(?<!\S)#([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?!\S)/gu;
-const MEN_RE = /(?<!\S)@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?!\S)/gu;
+import { TAG_WITH_VALUE_RE } from "@/lib/tagValues";
+
+const TAG_RE = TAG_WITH_VALUE_RE;
+const MEN_RE = /(?<!\S)@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?=$|[\s.,;:!?\]})"'])/gu;
 const WIKI_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/gu;
 const URL_RE = /(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/gu;
 
@@ -48,8 +50,9 @@ function WikiLink({ target, label }: { target: string; label?: string }) {
   );
 }
 
-function TagLink({ name }: { name: string }) {
+function TagLink({ name, value }: { name: string; value?: string | null }) {
   const { tryAddFilter } = useFilter();
+  const trimmedVal = value ? value.trim() : "";
   return (
     <Link
       to={`/tag/${encodeURIComponent(name)}`}
@@ -58,7 +61,8 @@ function TagLink({ name }: { name: string }) {
         if (tryAddFilter("tag", name, e)) e.preventDefault();
       }}
     >
-      #{name}
+      <span>#{name}</span>
+      {trimmedVal && <span className="ml-0.5 font-mono text-[0.85em] opacity-80">({trimmedVal})</span>}
     </Link>
   );
 }
@@ -116,7 +120,8 @@ function transformChildren(children: ReactNode, highlight?: string): ReactNode[]
       while ((m = re.exec(p)) !== null) {
         if (m.index > last) parts.push(p.slice(last, m.index));
         const tagName = m[1].toLowerCase();
-        parts.push(<TagLink key={`t-${idx}-${i}-${m.index}`} name={tagName} />);
+        const tagVal = m[2] ? m[2].trim() : null;
+        parts.push(<TagLink key={`t-${idx}-${i}-${m.index}`} name={tagName} value={tagVal} />);
         last = m.index + m[0].length;
       }
       if (last < p.length) parts.push(p.slice(last));

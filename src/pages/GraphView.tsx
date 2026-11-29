@@ -1200,7 +1200,7 @@ export default function GraphView() {
                   </label>
                   {spaces.length > 1 ? (
                     <label className="space-y-1">
-                      <span className="block text-muted-foreground font-medium">Bölüm</span>
+                      <span className="block text-muted-foreground font-medium">Çalışma alanı</span>
                       <select value={spaceFilter} onChange={(e) => setSpaceFilter(e.target.value)} className="w-full h-8 px-2 rounded-md border border-border bg-background text-xs">
                         <option value="all">Tümü</option>
                         {spaces.map((sp) => (

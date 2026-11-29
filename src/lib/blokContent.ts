@@ -9,6 +9,13 @@
 import type { OutputBlockData, OutputData } from "@bloklabs/core";
 import { markdownToBlocks } from "@bloklabs/core/markdown";
 import { parseTimeSlotBlock, serializeTimeSlotBlock, type TimeSlotData } from "./timeslot";
+import {
+  formatTagWithValue,
+  normalizeTagCustomField,
+  normalizeTagType,
+  type TagCustomField,
+  type TagType,
+} from "./tagValues";
 
 export const BLOK_VERSION = "2.1.0";
 
@@ -60,6 +67,9 @@ export interface SidebarDropItem {
   label: string;
   text: string;
   id?: string;
+  tagType?: TagType;
+  customField?: TagCustomField | null;
+  value?: string | null;
 }
 
 let activeSidebarDragItem: SidebarDropItem | null = null;
@@ -74,10 +84,17 @@ export function getActiveSidebarDragItem(): SidebarDropItem | null {
 }
 
 /** Build the canonical display/inline text for a sidebar drag item. */
-export function formatSidebarDropText(item: Pick<SidebarDropItem, "type" | "label" | "text">): string {
+export function formatSidebarDropText(
+  item: Pick<SidebarDropItem, "type" | "label" | "text" | "value">
+): string {
   if (item.type === "tag") {
-    const clean = String(item.label || item.text || "").replace(/^#/, "").trim().toLowerCase();
-    return clean ? `#${clean}` : "";
+    const clean = String(item.label || item.text || "")
+      .replace(/^#/, "")
+      .split("(")[0]
+      .trim()
+      .toLowerCase();
+    if (!clean) return "";
+    return formatTagWithValue(clean, item.value);
   }
   if (item.type === "person") {
     const clean = String(item.label || item.text || "").replace(/^@/, "").trim().toLowerCase();
@@ -112,9 +129,20 @@ export function parseSidebarDragPayload(rawJson: string): SidebarDropItem | null
     if (!label && !payload.content && !payload.phrase) return null;
 
     if (type === "tag") {
-      const clean = label.replace(/^#/, "").trim().toLowerCase();
+      const clean = label.replace(/^#/, "").split("(")[0].trim().toLowerCase();
       if (!clean) return null;
-      return { type, label: clean, text: `#${clean}`, id: payload.tag_id || payload.itemId };
+      const tagType = normalizeTagType(payload.tag_type || payload.tagType);
+      const customField = normalizeTagCustomField(tagType, payload.custom_field || payload.customField);
+      const val = typeof payload.value === "string" && payload.value.trim() ? payload.value.trim() : null;
+      return {
+        type,
+        label: clean,
+        text: formatTagWithValue(clean, val),
+        id: payload.tag_id || payload.itemId,
+        tagType,
+        customField,
+        ...(val ? { value: val } : {}),
+      };
     }
     if (type === "person") {
       const clean = label.replace(/^@/, "").trim().toLowerCase();
@@ -1511,9 +1539,13 @@ export function applySidebarItemToBlock(
     }
   };
 
+  const shouldDedupe =
+    (item.type === "tag" && !item.value) ||
+    item.type === "person" ||
+    item.type === "location";
+
   if (INLINE_TEXT_BLOCK_TYPES.has(target.type)) {
     const plain = richTextToPlain(d.text);
-    const shouldDedupe = item.type === "tag" || item.type === "person" || item.type === "location";
     if (shouldDedupe && plain.toLowerCase().includes(tokenText.toLowerCase())) {
       alreadyPresent = true;
     } else {
@@ -1522,7 +1554,6 @@ export function applySidebarItemToBlock(
     mergeLocationId(d);
   } else if (target.type === "reminder") {
     const cur = String(d.text || "").trim();
-    const shouldDedupe = item.type === "tag" || item.type === "person" || item.type === "location";
     if (shouldDedupe && cur.toLowerCase().includes(tokenText.toLowerCase())) {
       alreadyPresent = true;
     } else {
@@ -1534,7 +1565,6 @@ export function applySidebarItemToBlock(
     const prevTokens: BlockMetaToken[] = Array.isArray(d.inkwellTokens)
       ? d.inkwellTokens.map((t: BlockMetaToken) => ({ ...t }))
       : [];
-    const shouldDedupe = item.type === "tag" || item.type === "person" || item.type === "location";
     const exists =
       shouldDedupe &&
       prevTokens.some(

@@ -16,6 +16,7 @@ import PeriodPicker from "@/components/PeriodPicker";
 import type { NotePeriod } from "@/lib/period";
 import { rememberRecentAreas } from "@/lib/areas";
 import { appendTextToBlokContent, blokToPlainText, hasBlokContent } from "@/lib/blokContent";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
 
 interface Props {
   defaultDate: string;
@@ -35,6 +36,7 @@ export default function NoteComposer({
   onCreated,
   onLocationsChanged,
 }: Props) {
+  const { activeSpace, activeSpaceId, refreshSpaces } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -79,7 +81,7 @@ export default function NoteComposer({
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [open, content, title, noteDateTime, locationId, noteTypeId, customFields, areaIds]);
+  }, [open, content, title, noteDateTime, locationId, noteTypeId, customFields, areaIds, activeSpaceId]);
 
   function reset() {
     setTitle("");
@@ -119,11 +121,25 @@ export default function NoteComposer({
         area_ids: areaIds,
         period,
         drive_files: driveFiles,
+        ...(activeSpaceId ? { space_id: activeSpaceId } : {}),
       });
       rememberRecentAreas(areaIds);
+      refreshSpaces();
       onCreated(data);
       reset();
-      toast.success(period === "week" ? "Not haftaya eklendi" : period === "month" ? "Not aya eklendi" : "Not eklendi");
+      toast.success(
+        activeSpace
+          ? period === "week"
+            ? `Not "${activeSpace.name}" haftasına eklendi`
+            : period === "month"
+              ? `Not "${activeSpace.name}" ayına eklendi`
+              : `Not "${activeSpace.name}" çalışma alanına eklendi`
+          : period === "week"
+            ? "Not haftaya eklendi"
+            : period === "month"
+              ? "Not aya eklendi"
+              : "Not eklendi"
+      );
     } catch (err: any) {
       toast.error(formatApiError(err) || "Kayıt başarısız");
     } finally {
@@ -219,7 +235,16 @@ export default function NoteComposer({
         className="w-full min-h-[52px] text-left border border-dashed border-border rounded-xl sm:rounded-sm px-4 sm:px-5 py-3.5 sm:py-4 text-muted-foreground hover:border-foreground/40 hover:text-foreground transition-colors flex items-center gap-2.5 cursor-pointer"
       >
         <Plus className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-        <span className="font-serif text-base sm:text-lg tracking-tight">Bugüne bir şeyler yaz...</span>
+        <span className="font-serif text-base sm:text-lg tracking-tight flex-1 truncate">Bugüne bir şeyler yaz...</span>
+        {activeSpace && (
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground bg-secondary/70 border border-border/70 px-2 py-0.5 rounded-md shrink-0">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: activeSpace.color || "#6366f1" }}
+            />
+            <span className="max-w-[110px] truncate">{activeSpace.name}</span>
+          </span>
+        )}
       </button>
     );
   }
@@ -296,6 +321,20 @@ export default function NoteComposer({
             testIdPrefix="composer-period"
           />
         </div>
+
+        {activeSpace && (
+          <span
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground bg-secondary/60 border border-border/70 px-2 py-1 rounded-md"
+            title={`Bu not "${activeSpace.name}" çalışma alanına eklenecek`}
+            data-testid="composer-active-space"
+          >
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: activeSpace.color || "#6366f1" }}
+            />
+            <span className="max-w-[140px] truncate">{activeSpace.name}</span>
+          </span>
+        )}
       </div>
 
       <Input

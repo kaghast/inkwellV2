@@ -40,13 +40,15 @@ import { CustomFieldsForm, CustomFieldsView } from "@/components/CustomFieldsRen
 import { formatDisplayDatetime, toDateTimeLocal } from "@/lib/datetime";
 import { useLinkTitleSync } from "@/lib/linkTitles";
 import {
-  appendTextToBlokContent,
-  blokToPlainText,
+  applySidebarItemToBlock,
   convertLegacyModeContentToBlokDoc,
   hasBlokContent,
   parseBlokContent,
   serializeBlokContent,
+  type SidebarDropItem,
 } from "@/lib/blokContent";
+import TagValueDialog from "@/components/TagValueDialog";
+import { formatTagWithValue } from "@/lib/tagValues";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -64,6 +66,7 @@ interface Props {
   locations: LocationItem[];
   categoryMap?: Record<string, any>;
   categories?: any[];
+  highlight?: string;
   onDelete: (id: string) => void;
   onChanged: () => void;
   onLocationsChanged?: () => void;
@@ -75,6 +78,7 @@ export default function NoteCard({
   noteTypes = [],
   locationMap,
   locations,
+  highlight,
   onDelete,
   onChanged,
   onLocationsChanged,
@@ -233,106 +237,83 @@ export default function NoteCard({
     }
   }
 
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [pendingBlockDrop, setPendingBlockDrop] = useState<{
+    blockId: string | null;
+    item: SidebarDropItem;
+  } | null>(null);
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!isDragOver) setIsDragOver(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-  };
-
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-
+  async function commitDropOnBlock(blockId: string | null, item: SidebarDropItem) {
     if (isArchived) {
       toast.error("Arşivlenmiş notlar güncellenemez");
       return;
     }
 
-    const rawData = e.dataTransfer.getData("application/json");
-    if (!rawData) return;
-
     try {
-      const payload = JSON.parse(rawData);
-      const itemType = payload.type || payload.filterType;
-      const itemName = payload.name || payload.label || payload.filterValue || payload.itemId;
+      const { mainContent, comments } = extractCommentsFromContent(note.content || "");
+      const result = applySidebarItemToBlock(
+        mainContent,
+        blockId,
+        item,
+        note.custom_fields?.content_mode
+      );
 
-      if (!itemName) return;
+      const updatedTags = Array.isArray(note.tags) ? [...note.tags] : [];
+      const updatedPeople = Array.isArray(note.people) ? [...note.people] : [];
+      let updatedLocationId = note.location_id || null;
 
-      let updatedTags = Array.isArray(note.tags) ? [...note.tags] : [];
-      let updatedPeople = Array.isArray(note.people) ? [...note.people] : [];
-      let updatedLocationId = note.location_id;
-      let updatedContent = note.content || "";
-
-      const plainLower = blokToPlainText(updatedContent).toLowerCase();
-      if (itemType === "tag") {
-        const tagName = String(itemName).replace(/^#/, "").trim().toLowerCase();
-        if (!updatedTags.includes(tagName)) {
-          updatedTags.push(tagName);
-        }
-        if (!plainLower.includes(`#${tagName}`)) {
-          updatedContent = appendTextToBlokContent(updatedContent, `#${tagName}`);
-        }
-        toast.success(`"#${tagName}" etiketi nota eklendi`);
-      } else if (itemType === "person") {
-        const personName = String(itemName).replace(/^@/, "").trim().toLowerCase();
-        if (!updatedPeople.includes(personName)) {
-          updatedPeople.push(personName);
-        }
-        if (!plainLower.includes(`@${personName}`)) {
-          updatedContent = appendTextToBlokContent(updatedContent, `@${personName}`);
-        }
-        toast.success(`"@${personName}" kişi bilgisi nota eklendi`);
-      } else if (itemType === "location") {
-        const locId = payload.location_id || payload.itemId;
-        const locName = payload.name || payload.label || "Konum";
-        updatedLocationId = locId;
-        const locTag = `📍 ${locName}`;
-        if (!blokToPlainText(updatedContent).includes(locTag)) {
-          updatedContent = appendTextToBlokContent(updatedContent, locTag);
-        }
-        toast.success(`"${locName}" konumu nota eklendi`);
-      } else if (itemType === "sticker") {
-        const stickerContent = payload.content || itemName;
-        updatedContent = appendTextToBlokContent(updatedContent, String(stickerContent));
-        toast.success(`"${stickerContent}" sticker/emoji nota eklendi`);
-      } else if (itemType === "phrase") {
-        const phraseText = payload.phrase || payload.content || itemName;
-        updatedContent = appendTextToBlokContent(updatedContent, String(phraseText));
-        toast.success(`"${itemName}" cümlesi nota eklendi`);
-      } else {
-        return;
+      if (item.type === "tag") {
+        const tagName = item.label.replace(/^#/, "").trim().toLowerCase();
+        if (tagName && !updatedTags.includes(tagName)) updatedTags.push(tagName);
+      } else if (item.type === "person") {
+        const personName = item.label.replace(/^@/, "").trim().toLowerCase();
+        if (personName && !updatedPeople.includes(personName)) updatedPeople.push(personName);
+      } else if (item.type === "location" && item.id && !updatedLocationId) {
+        updatedLocationId = item.id;
       }
 
-      await api.put(`/notes/${note.note_id}`, {
+      const serialized = embedCommentsIntoContent(result.content, comments);
+      const { content_mode: _ignoredMode, ...cleanFields } = note.custom_fields || {};
+      const { data } = await api.put<Note>(`/notes/${note.note_id}`, {
         title: note.title,
-        content: updatedContent,
+        content: serialized,
         date: note.date,
         tags: updatedTags,
         people: updatedPeople,
         location_id: updatedLocationId,
         category_id: note.category_id,
         note_type_id: note.note_type_id,
-        custom_fields: note.custom_fields,
+        custom_fields: cleanFields,
         pinned: note.pinned,
+        change_summary: result.addedText ? `Bloğa eklendi: ${result.addedText}` : "Blok güncellendi",
       });
 
-      setContent(updatedContent);
+      applyServerContent(data.content);
       if (updatedLocationId) setLocationId(updatedLocationId);
+      if (result.addedText) {
+        toast.success(`"${result.addedText}" bloğa eklendi`);
+      }
       onChanged();
     } catch (err: any) {
-      console.error("Drop on note card failed:", err);
-      toast.error("Not güncellenirken bir hata oluştu");
+      console.error("Drop on note block failed:", err);
+      toast.error(formatApiError(err) || "Blok güncellenirken bir hata oluştu");
     }
-  };
+  }
+
+  function handleDropOnBlock(blockId: string | null, item: SidebarDropItem) {
+    if (isArchived) {
+      toast.error("Arşivlenmiş notlar güncellenemez");
+      return;
+    }
+    if (
+      item.type === "tag" &&
+      !item.value &&
+      (item.tagType === "habit" || item.tagType === "timelog")
+    ) {
+      setPendingBlockDrop({ blockId, item });
+      return;
+    }
+    void commitDropOnBlock(blockId, item);
+  }
 
   // Check if content has task items
   const { total: taskTotal, done: taskDone } = countTasks(note.content);
@@ -382,9 +363,6 @@ export default function NoteCard({
 
   return (
     <article
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
       onDoubleClick={(e) => {
         const target = e.target as HTMLElement;
         if (
@@ -403,9 +381,7 @@ export default function NoteCard({
         }
       }}
       className={`relative group rounded-xl border transition-all duration-200 p-3.5 sm:p-5 cursor-default ${
-        isDragOver
-          ? "border-primary ring-2 ring-primary/40 bg-primary/5 scale-[1.01] shadow-md"
-          : isArchived
+        isArchived
           ? "opacity-60 grayscale-[40%] bg-muted/30 border-dashed border-border/80 hover:opacity-85 hover:grayscale-[15%]"
           : note.pinned
           ? "bg-card border-primary/40 shadow-xs ring-1 ring-primary/20"
@@ -788,6 +764,12 @@ export default function NoteCard({
                 placeholder="Yazmaya başlayın veya '/' tuşu ile blok ekleyin..."
                 noteId={note.note_id}
                 contentMode={note.custom_fields?.content_mode}
+                onSidebarItemDropped={(item) => {
+                  if (item.type === "location" && item.id && !locationId) {
+                    setLocationId(item.id);
+                  }
+                  if (item.text) toast.success(`"${item.text}" bloğa eklendi`);
+                }}
                 minHeight={180}
                 autoFocus
               />
@@ -852,8 +834,10 @@ export default function NoteCard({
             <MarkdownView
               content={note.content}
               contentMode={note.custom_fields?.content_mode}
+              highlight={highlight}
               onTaskToggle={canUpdateTasks ? handleTaskToggle : undefined}
               onUpdateBlock={canUpdateTasks ? handleUpdateBlock : undefined}
+              onDropOnBlock={canUpdateTasks ? handleDropOnBlock : undefined}
             />
           )}
 
@@ -899,16 +883,18 @@ export default function NoteCard({
             <NoteCommentsSection
               noteId={note.note_id}
               content={note.content}
+              contentMode={note.custom_fields?.content_mode}
               disabled={isArchived}
               onContentChange={async (newContent, summary) => {
                 try {
-                  await api.put(`/notes/${note.note_id}`, {
+                  const { data } = await api.put<Note>(`/notes/${note.note_id}`, {
                     content: newContent,
-                    change_summary: summary || "Yorum güncellendi",
+                    change_summary: summary || "Yorum bloğu eklendi",
                   });
+                  applyServerContent(data.content);
                   onChanged();
                 } catch (err: any) {
-                  toast.error("Yorum kaydedilemedi: " + err.message);
+                  toast.error("Yorum kaydedilemedi: " + (formatApiError(err) || err.message));
                 }
               }}
             />
@@ -933,6 +919,31 @@ export default function NoteCard({
         onSuccess={() => {
           setIsUnlocked(false);
           onChanged();
+        }}
+      />
+
+      {/* Required Tag Value Modal (Habit / Timelog dropped onto a block) */}
+      <TagValueDialog
+        open={Boolean(pendingBlockDrop)}
+        target={
+          pendingBlockDrop && pendingBlockDrop.item.tagType
+            ? {
+                name: pendingBlockDrop.item.label,
+                tagType: pendingBlockDrop.item.tagType,
+                customField: pendingBlockDrop.item.customField,
+              }
+            : null
+        }
+        onCancel={() => setPendingBlockDrop(null)}
+        onConfirm={(canonicalValue, formattedToken) => {
+          const pending = pendingBlockDrop;
+          setPendingBlockDrop(null);
+          if (!pending) return;
+          void commitDropOnBlock(pending.blockId, {
+            ...pending.item,
+            value: canonicalValue,
+            text: formattedToken || formatTagWithValue(pending.item.label, canonicalValue),
+          });
         }}
       />
     </article>

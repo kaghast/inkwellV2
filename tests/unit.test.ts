@@ -20,9 +20,20 @@ import {
   blokToPlainText,
   blokToMarkdown,
   appendTextToBlokContent,
+  appendPlainTextBlockToBlokContent,
+  applySidebarItemToBlock,
+  extractBlockLocationIds,
+  richTextToPlain,
   convertLegacyModeContentToBlokDoc,
   hasBlokContent,
 } from "../src/lib/blokContent";
+import {
+  TAG_WITH_VALUE_RE,
+  extractTagNamesFromText,
+  formatTagWithValue,
+  parseTagOccurrences,
+  validateTagValue,
+} from "../src/lib/tagValues";
 import { extractCommentsFromContent, embedCommentsIntoContent } from "../src/lib/comments";
 import { splitIntoUnits, joinUnits } from "../src/lib/noteSplitMerge";
 import { makeZip } from "./zipFixture";
@@ -1026,6 +1037,135 @@ describe("Blok JSON editor content & Markdown migration", () => {
     assert.equal(mixedUnits[1].preview, "Outline bloğu");
     assert.equal(mixedUnits[2].preview, "Zihin Haritası bloğu");
   });
+
+  test("block-level sidebar drops attach to target text or visual blocks and plain-text comments append paragraph blocks", () => {
+    const initial = serializeBlokContent({
+      blocks: [
+        { id: "blk_1", type: "paragraph", data: { text: "Sabah planı" } },
+        { id: "blk_draw", type: "drawing", data: { version: 1, elements: [] } },
+      ],
+    });
+
+    // Drop tag onto specific text block
+    const r1 = applySidebarItemToBlock(initial, "blk_1", {
+      type: "tag",
+      label: "odak",
+      text: "#odak",
+    });
+    const doc1 = parseBlokContent(r1.content)!;
+    assert.equal(doc1.blocks[0].id, "blk_1");
+    assert.match(richTextToPlain(doc1.blocks[0].data.text), /#odak/);
+
+    // Drop location onto visual block stores inkwellTokens on that block and is extractable for filtering
+    const r2 = applySidebarItemToBlock(r1.content, "blk_draw", {
+      type: "location",
+      label: "Ofis",
+      id: "loc_office",
+      text: "📍 Ofis",
+    });
+    const doc2 = parseBlokContent(r2.content)!;
+    assert.equal(Array.isArray(doc2.blocks[1].data.inkwellTokens), true);
+    assert.deepEqual(extractBlockLocationIds(r2.content), ["loc_office"]);
+    assert.match(blokToPlainText(r2.content), /Ofis/);
+
+    // Drop onto null block appends a new paragraph block
+    const r3 = applySidebarItemToBlock(r2.content, null, {
+      type: "person",
+      label: "ayse",
+      text: "@ayse",
+    });
+    const doc3 = parseBlokContent(r3.content)!;
+    assert.equal(doc3.blocks.length, 3);
+    assert.match(richTextToPlain(doc3.blocks[2].data.text), /@ayse/);
+
+    // Adding a comment appends a pure plain-text paragraph block (no marks, stays plain text)
+    const withComment = appendPlainTextBlockToBlokContent(r3.content, "Yorum: **kalın değil** düz metin");
+    const doc4 = parseBlokContent(withComment)!;
+    assert.equal(doc4.blocks.length, 4);
+    assert.equal(doc4.blocks[3].type, "paragraph");
+    assert.equal(Array.isArray(doc4.blocks[3].data.text), true);
+    assert.equal((doc4.blocks[3].data.text as any)[0].marks, undefined);
+    assert.equal(richTextToPlain(doc4.blocks[3].data.text), "Yorum: **kalın değil** düz metin");
+    assert.match(blokToPlainText(withComment), /Yorum:/);
+  });
 });
+
+describe("typed tags (plain, habit, timelog) and parenthesized values", () => {
+  test("parses #tag and #tag(value) occurrences and extracts clean tag names", () => {
+    const sample = "Sabah #koşu(true) sonra #kitap(25) ve #kodlama(45) #genel";
+    const occ = parseTagOccurrences(sample);
+    assert.deepEqual(
+      occ.map((o) => [o.tag, o.rawValue]),
+      [
+        ["koşu", "true"],
+        ["kitap", "25"],
+        ["kodlama", "45"],
+        ["genel", null],
+      ]
+    );
+    assert.deepEqual(extractTagNamesFromText(sample), ["koşu", "kitap", "kodlama", "genel"]);
+    assert.equal(formatTagWithValue("koşu", "true"), "#koşu(true)");
+    assert.equal(formatTagWithValue("genel"), "#genel");
+    assert.match("#kodlama(45)", TAG_WITH_VALUE_RE);
+  });
+
+  test("validates plain, boolean habit, numeric habit, and timelog values", () => {
+    assert.equal(validateTagValue("plain", null, "").ok, true);
+
+    const boolOk = validateTagValue("habit", { valueType: "boolean" }, "true");
+    assert.equal(boolOk.ok, true);
+    assert.equal(boolOk.canonical, "true");
+    assert.equal(validateTagValue("habit", { valueType: "boolean" }, "evet").canonical, "true");
+    assert.equal(validateTagValue("habit", { valueType: "boolean" }, "false").canonical, "false");
+    assert.equal(validateTagValue("habit", { valueType: "boolean" }, "abc").ok, false);
+
+    const numOk = validateTagValue("habit", { valueType: "number", unit: "sayfa" }, "20");
+    assert.equal(numOk.ok, true);
+    assert.equal(numOk.canonical, "20");
+    assert.equal(validateTagValue("habit", { valueType: "number" }, "-5").ok, false);
+    assert.equal(validateTagValue("habit", { valueType: "number" }, "").ok, false);
+
+    const timeOk = validateTagValue("timelog", null, "45");
+    assert.equal(timeOk.ok, true);
+    assert.equal(timeOk.canonical, "45");
+    assert.equal(validateTagValue("timelog", null, "0").ok, false);
+    assert.equal(validateTagValue("timelog", null, "abc").ok, false);
+  });
+});
+
+import { resolveActiveSpaceId } from "../src/lib/activeSpace";
+
+describe("active workspace (Çalışma Alanı) selection", () => {
+  const sampleSpaces = [
+    { space_id: "sp_default", is_default: true, archived: false },
+    { space_id: "sp_work", is_default: false, archived: false },
+    { space_id: "sp_arch", is_default: false, archived: true },
+  ];
+
+  test("keeps stored active workspace when present and not archived", () => {
+    assert.equal(resolveActiveSpaceId(sampleSpaces, "sp_work"), "sp_work");
+  });
+
+  test("falls back to default workspace when stored workspace is missing, null, or archived", () => {
+    assert.equal(resolveActiveSpaceId(sampleSpaces, null), "sp_default");
+    assert.equal(resolveActiveSpaceId(sampleSpaces, "sp_missing"), "sp_default");
+    assert.equal(resolveActiveSpaceId(sampleSpaces, "sp_arch"), "sp_default");
+  });
+
+  test("falls back to first active workspace when none is marked default, or null when empty", () => {
+    assert.equal(
+      resolveActiveSpaceId(
+        [
+          { space_id: "sp_arch", is_default: false, archived: true },
+          { space_id: "sp_first", is_default: false, archived: false },
+        ],
+        null
+      ),
+      "sp_first"
+    );
+    assert.equal(resolveActiveSpaceId([], "sp_work"), null);
+  });
+});
+
 
 

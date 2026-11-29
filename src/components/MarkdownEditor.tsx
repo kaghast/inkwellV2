@@ -18,6 +18,14 @@ import {
   type SidebarDropItem,
 } from "@/lib/blokContent";
 import { createInkwellBlokTools } from "@/components/blok/blokTools";
+import TagValueDialog, { type TagValuePromptTarget } from "@/components/TagValueDialog";
+import {
+  TAG_TYPE_LABELS,
+  formatTagWithValue,
+  normalizeTagCustomField,
+  normalizeTagType,
+  tagRequiresValue,
+} from "@/lib/tagValues";
 import { toast } from "sonner";
 import {
   Hash,
@@ -100,6 +108,7 @@ interface InlineSuggestionOption {
   label: string;
   sublabel?: string;
   insertText: string;
+  tag?: Tag;
 }
 
 interface MobileBlockCatalogItem {
@@ -407,6 +416,7 @@ export default function MarkdownEditor({
   contentMode,
   borderless = false,
   minHeight = 220,
+  onSidebarItemDropped,
 }: Props) {
   const { theme } = useTheme();
   const blok = useBlokHandle();
@@ -440,6 +450,13 @@ export default function MarkdownEditor({
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [mobileBlockFilter, setMobileBlockFilter] = useState("");
   const dragHighlightElRef = useRef<HTMLElement | null>(null);
+
+  // Pending parenthesized value prompt for habit / timelog tags (via drop or # autocomplete)
+  const [pendingTagPrompt, setPendingTagPrompt] = useState<
+    | { mode: "drop"; target: TagValuePromptTarget; item: SidebarDropItem; targetBlockId: string | null; baseSerialized: string }
+    | { mode: "inline"; target: TagValuePromptTarget; triggerSnapshot: ActiveInlineTrigger }
+    | null
+  >(null);
 
   const clearBlockDragHighlight = useCallback(() => {
     if (dragHighlightElRef.current) {
@@ -522,11 +539,16 @@ export default function MarkdownEditor({
         if (trigger.kind === "tag") {
           const { data } = await api.get<Tag[]>("/tags", { params: { q: q || undefined } });
           if (cancelled) return;
-          const opts: InlineSuggestionOption[] = (Array.isArray(data) ? data : []).slice(0, 8).map((t) => ({
-            key: `tag-${t.tag_id || t.name}`,
-            label: `#${t.name}`,
-            insertText: `#${t.name} `,
-          }));
+          const opts: InlineSuggestionOption[] = (Array.isArray(data) ? data : []).slice(0, 8).map((t) => {
+            const tt = normalizeTagType(t.tag_type);
+            return {
+              key: `tag-${t.tag_id || t.name}`,
+              label: `#${t.name}`,
+              sublabel: tt !== "plain" ? TAG_TYPE_LABELS[tt] : undefined,
+              insertText: `#${t.name} `,
+              tag: t,
+            };
+          });
           if (q && !opts.some((o) => o.label.toLowerCase() === `#${q.toLowerCase()}`)) {
             const clean = q.replace(/^#/, "").replace(/\s+/g, "-").toLowerCase();
             opts.unshift({
@@ -586,16 +608,15 @@ export default function MarkdownEditor({
     };
   }, [trigger?.kind, trigger?.query, noteId]);
 
-  const applySuggestion = useCallback(
-    (option: InlineSuggestionOption) => {
-      if (!trigger) return;
+  const insertTextAtTrigger = useCallback(
+    (snap: ActiveInlineTrigger, textToInsert: string) => {
       try {
-        const { node, startOffset, endOffset } = trigger;
+        const { node, startOffset, endOffset } = snap;
         const val = node.nodeValue || "";
-        const nextVal = val.slice(0, startOffset) + option.insertText + val.slice(endOffset);
+        const nextVal = val.slice(0, startOffset) + textToInsert + val.slice(endOffset);
         node.nodeValue = nextVal;
 
-        const caretPos = startOffset + option.insertText.length;
+        const caretPos = startOffset + textToInsert.length;
         const sel = window.getSelection();
         if (sel) {
           const r = document.createRange();
@@ -615,7 +636,27 @@ export default function MarkdownEditor({
         setTrigger(null);
       }
     },
-    [trigger, scheduleSave]
+    [scheduleSave]
+  );
+
+  const applySuggestion = useCallback(
+    (option: InlineSuggestionOption) => {
+      if (!trigger) return;
+      if (option.tag && tagRequiresValue(option.tag)) {
+        const tagType = normalizeTagType(option.tag.tag_type);
+        const customField = normalizeTagCustomField(tagType, option.tag.custom_field);
+        const snap = trigger;
+        setTrigger(null);
+        setPendingTagPrompt({
+          mode: "inline",
+          target: { name: option.tag.name, tagType, customField },
+          triggerSnapshot: snap,
+        });
+        return;
+      }
+      insertTextAtTrigger(trigger, option.insertText);
+    },
+    [trigger, insertTextAtTrigger]
   );
 
   const handleKeyUp = useCallback(() => {
@@ -888,6 +929,26 @@ export default function MarkdownEditor({
         }
       }
 
+      // If a habit or timelog tag is dropped without a value, prompt the user for the value first
+      if (
+        item.type === "tag" &&
+        !item.value &&
+        (item.tagType === "habit" || item.tagType === "timelog")
+      ) {
+        setPendingTagPrompt({
+          mode: "drop",
+          target: {
+            name: item.label,
+            tagType: item.tagType,
+            customField: item.customField,
+          },
+          item,
+          targetBlockId,
+          baseSerialized,
+        });
+        return;
+      }
+
       const result = applySidebarItemToBlock(baseSerialized, targetBlockId, item, contentMode);
       const nextDoc = parseBlokContent(result.content);
       if (nextDoc && blok.isReady) {
@@ -910,6 +971,47 @@ export default function MarkdownEditor({
       }
     } catch (err) {
       console.warn("Sidebar drop onto Blok editor block failed:", err);
+    }
+  };
+
+  const handleConfirmPendingTagValue = async (canonicalValue: string, formattedToken: string) => {
+    const pending = pendingTagPrompt;
+    setPendingTagPrompt(null);
+    if (!pending) return;
+
+    if (pending.mode === "inline") {
+      insertTextAtTrigger(pending.triggerSnapshot, `${formattedToken} `);
+      return;
+    }
+
+    const enrichedItem: SidebarDropItem = {
+      ...pending.item,
+      value: canonicalValue,
+      text: formatTagWithValue(pending.item.label, canonicalValue),
+    };
+    const result = applySidebarItemToBlock(
+      pending.baseSerialized,
+      pending.targetBlockId,
+      enrichedItem,
+      contentMode
+    );
+    const nextDoc = parseBlokContent(result.content);
+    if (nextDoc && blok.isReady) {
+      isApplyingExternalRef.current = true;
+      try {
+        await blok.render(nextDoc);
+      } finally {
+        window.setTimeout(() => {
+          isApplyingExternalRef.current = false;
+        }, 60);
+      }
+    }
+    lastEmittedRef.current = result.content;
+    onChangeRef.current(result.content);
+    if (onSidebarItemDropped) {
+      onSidebarItemDropped(enrichedItem, result.blockId);
+    } else if (result.addedText) {
+      toast.success(`"${result.addedText}" bloğa eklendi`);
     }
   };
 
@@ -1193,6 +1295,13 @@ export default function MarkdownEditor({
           )}
         </div>
       )}
+
+      <TagValueDialog
+        open={Boolean(pendingTagPrompt)}
+        target={pendingTagPrompt?.target || null}
+        onCancel={() => setPendingTagPrompt(null)}
+        onConfirm={handleConfirmPendingTagValue}
+      />
     </div>
   );
 }

@@ -22,6 +22,9 @@ import {
   Smile,
   Type,
   FileText,
+  Settings,
+  Flame,
+  Clock,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -45,7 +48,9 @@ import api, { formatApiError } from "@/lib/api";
 import { toast } from "sonner";
 import type { Tag, Person, LocationItem, ItemGroup, StickerItem, PhraseItem } from "@/types";
 import LocationPicker from "@/components/LocationPicker";
+import TagSettingsDialog from "@/components/TagSettingsDialog";
 import { setActiveSidebarDragItem, type SidebarDropItem } from "@/lib/blokContent";
+import { TAG_TYPE_LABELS, normalizeTagCustomField, normalizeTagType } from "@/lib/tagValues";
 
 export type RowFilterType = "tag" | "person" | "location" | "sticker" | "phrase";
 export type SidebarTab = "tags" | "people" | "locations" | "stickers" | "phrases";
@@ -62,6 +67,8 @@ interface EditableRowProps {
   groupId?: string | null;
   groups: ItemGroup[];
   iconColor?: string;
+  tagObj?: Tag;
+  onOpenSettings?: () => void;
   onRename: (newName: string, extra?: any) => Promise<void>;
   onDelete: () => Promise<void>;
   onMoveToGroup: (targetGroupId: string | null) => Promise<void>;
@@ -82,6 +89,8 @@ function EditableRow({
   groupId,
   groups,
   iconColor,
+  tagObj,
+  onOpenSettings,
   onRename,
   onDelete,
   onMoveToGroup,
@@ -217,6 +226,12 @@ function EditableRow({
         else if (filterType === "sticker") textPayload = emojiContent || label;
         else if (filterType === "phrase") textPayload = subLabel || label;
 
+        const tagType = filterType === "tag" ? normalizeTagType(tagObj?.tag_type) : undefined;
+        const customField =
+          filterType === "tag" && tagType
+            ? normalizeTagCustomField(tagType, tagObj?.custom_field)
+            : undefined;
+
         const payload = {
           type: filterType,
           filterType,
@@ -229,6 +244,8 @@ function EditableRow({
           sourceGroupId: groupId || null,
           location_id: filterType === "location" ? itemId : undefined,
           tag_id: filterType === "tag" ? itemId : undefined,
+          tag_type: tagType,
+          custom_field: customField,
           person_id: filterType === "person" ? itemId : undefined,
           sticker_id: filterType === "sticker" ? itemId : undefined,
           phrase_id: filterType === "phrase" ? itemId : undefined,
@@ -249,6 +266,7 @@ function EditableRow({
               : label,
           text: textPayload,
           id: itemId,
+          ...(filterType === "tag" ? { tagType, customField } : {}),
         };
         setActiveSidebarDragItem(dragItem);
 
@@ -281,6 +299,14 @@ function EditableRow({
           >
             {emojiContent ? (
               <span className="text-sm shrink-0 leading-none">{emojiContent}</span>
+            ) : filterType === "tag" && tagObj?.tag_type === "habit" ? (
+              <span title={TAG_TYPE_LABELS.habit} className="inline-flex shrink-0">
+                <Flame className="w-3.5 h-3.5 text-amber-500" />
+              </span>
+            ) : filterType === "tag" && tagObj?.tag_type === "timelog" ? (
+              <span title={TAG_TYPE_LABELS.timelog} className="inline-flex shrink-0">
+                <Clock className="w-3.5 h-3.5 text-emerald-500" />
+              </span>
             ) : (
               <Icon className="w-3.5 h-3.5 shrink-0" style={iconColor ? { color: iconColor } : undefined} />
             )}
@@ -375,28 +401,46 @@ function EditableRow({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setEditing(true);
-          }}
-          className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
-          title="Düzenle"
-          data-testid={`${testIdPrefix}-edit`}
-        >
-          <Pencil className="w-3 h-3" />
-        </button>
-        <button
-          type="button"
-          onClick={handleDelete}
-          className="text-muted-foreground hover:text-destructive p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
-          title="Sil"
-          data-testid={`${testIdPrefix}-delete`}
-        >
-          <Trash2 className="w-3 h-3" />
-        </button>
+        {filterType === "tag" ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenSettings?.();
+            }}
+            className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
+            title="Etiket Ayarları"
+            data-testid={`${testIdPrefix}-settings`}
+          >
+            <Settings className="w-3 h-3" />
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setEditing(true);
+              }}
+              className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
+              title="Düzenle"
+              data-testid={`${testIdPrefix}-edit`}
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleDelete}
+              className="text-muted-foreground hover:text-destructive p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
+              title="Sil"
+              data-testid={`${testIdPrefix}-delete`}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -468,6 +512,10 @@ export default function Sidebar({
 
   // Location Picker Modal for adding location
   const [locPickerOpen, setLocPickerOpen] = useState(false);
+
+  // Tag Settings Modal state (edit/delete/type/custom field, or create new tag)
+  const [tagSettingsOpen, setTagSettingsOpen] = useState(false);
+  const [activeSettingsTag, setActiveSettingsTag] = useState<Tag | null>(null);
 
   // Fetch stickers and phrases from backend
   const fetchStickersAndPhrases = useCallback(async () => {
@@ -857,7 +905,22 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* Add Item Button (Stickers, Phrases, Locations) */}
+        {/* Add Item Button (Tags, Stickers, Phrases, Locations) */}
+        {activeTab === "tags" && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSettingsTag(null);
+              setTagSettingsOpen(true);
+            }}
+            className="p-1 rounded-md border border-border/70 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+            title="Yeni Etiket Ekle"
+            data-testid="sidebar-add-tag-btn"
+          >
+            <Plus className="w-3.5 h-3.5 text-sky-500" />
+          </button>
+        )}
+
         {activeTab === "stickers" && (
           <button
             type="button"
@@ -988,6 +1051,11 @@ export default function Sidebar({
                 itemId={tag.tag_id}
                 groupId={group.group_id}
                 groups={currentGroups}
+                tagObj={tag}
+                onOpenSettings={() => {
+                  setActiveSettingsTag(tag);
+                  setTagSettingsOpen(true);
+                }}
                 onRename={(newName) => handleRenameTag(tag.tag_id, newName)}
                 onDelete={() => handleDeleteTag(tag.tag_id)}
                 onMoveToGroup={(tId) => handleMoveItemToGroup(tag.tag_id, "tag", tId)}
@@ -1227,6 +1295,11 @@ export default function Sidebar({
                       filterValue={tag.name}
                       itemId={tag.tag_id}
                       groups={currentGroups}
+                      tagObj={tag}
+                      onOpenSettings={() => {
+                        setActiveSettingsTag(tag);
+                        setTagSettingsOpen(true);
+                      }}
                       onRename={(newName) => handleRenameTag(tag.tag_id, newName)}
                       onDelete={() => handleDeleteTag(tag.tag_id)}
                       onMoveToGroup={(tId) => handleMoveItemToGroup(tag.tag_id, "tag", tId)}
@@ -1564,6 +1637,19 @@ export default function Sidebar({
           } catch (e: any) {
             toast.error(formatApiError(e) || "Konum eklenemedi");
           }
+        }}
+      />
+
+      {/* Tag Settings Modal (rename, delete, tag type, habit custom field) */}
+      <TagSettingsDialog
+        open={tagSettingsOpen}
+        onOpenChange={setTagSettingsOpen}
+        tag={activeSettingsTag}
+        onSaved={() => {
+          onChange?.();
+        }}
+        onDeleted={() => {
+          onChange?.();
         }}
       />
     </aside>

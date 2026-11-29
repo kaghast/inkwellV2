@@ -1,3 +1,6 @@
+import type { TagType, TagCustomField } from "@/lib/tagValues";
+export type { TagType, TagCustomField };
+
 export interface User {
   user_id: string;
   email: string;
@@ -34,6 +37,10 @@ export interface Tag {
   user_id?: string;
   name: string;
   group_id?: string | null;
+  tag_type?: TagType;
+  custom_field?: TagCustomField | null;
+  color?: string | null;
+  archived?: boolean;
   created_at?: string;
 }
 
@@ -150,7 +157,7 @@ export interface Note {
   area_ids?: string[];
   period?: "day" | "week" | "month"; // what `date` stands for; missing = day
   drive_files?: DriveFileRef[]; // linked Google Drive files
-  space_id?: string | null; // Space (Bölüm) the object belongs to
+  space_id?: string | null; // Space (Çalışma Alanı) the object belongs to
   pinned: boolean;
   archived?: boolean;
   is_encrypted?: boolean;

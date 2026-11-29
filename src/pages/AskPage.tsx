@@ -151,8 +151,8 @@ export default function AskPage() {
             ))}
           </select>
           {spaces.length > 1 && (
-            <select className={sel} value={filters.space_id || ""} onChange={(e) => setFilters({ ...filters, space_id: e.target.value || undefined })} aria-label="Bölüm">
-              <option value="">Tüm bölümler</option>
+            <select className={sel} value={filters.space_id || ""} onChange={(e) => setFilters({ ...filters, space_id: e.target.value || undefined })} aria-label="Çalışma alanı">
+              <option value="">Tüm çalışma alanları</option>
               {spaces.map((s) => (
                 <option key={s.space_id} value={s.space_id}>{s.name}</option>
               ))}

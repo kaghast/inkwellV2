@@ -316,17 +316,41 @@ export function createWorkspaceRouter(auth: RequestHandler) {
     })
   );
   const habitColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional();
+  const habitCustomField = z
+    .object({
+      valueType: z.enum(["boolean", "number"]),
+      name: z.string().max(48).optional(),
+      unit: z.string().max(24).optional(),
+    })
+    .nullable()
+    .optional();
   r.post(
     "/journal/habits",
     handle(async (req) => {
-      const b = parse(z.object({ name: z.string().min(1).max(80), color: habitColor }), req.body);
-      return createHabit(uid(req), { name: b.name as string, color: b.color });
+      const b = parse(
+        z.object({ name: z.string().min(1).max(80), color: habitColor, custom_field: habitCustomField }),
+        req.body
+      );
+      return createHabit(uid(req), {
+        name: b.name as string,
+        color: b.color,
+        custom_field: b.custom_field as any,
+      });
     })
   );
   r.put(
     "/journal/habits/:id",
     handle(async (req) => {
-      const b = parse(z.object({ name: z.string().max(80).optional(), color: habitColor, archived: z.boolean().optional(), position: z.number().int().min(0).max(1000).optional() }), req.body);
+      const b = parse(
+        z.object({
+          name: z.string().max(80).optional(),
+          color: habitColor,
+          archived: z.boolean().optional(),
+          position: z.number().int().min(0).max(1000).optional(),
+          custom_field: habitCustomField,
+        }),
+        req.body
+      );
       return updateHabit(uid(req), req.params.id, b as any);
     })
   );
@@ -335,8 +359,11 @@ export function createWorkspaceRouter(auth: RequestHandler) {
     "/journal/habits/:id/days/:day",
     handle(async (req) => {
       const day = parse(isoDay, req.params.day) as string;
-      const b = parse(z.object({ done: z.boolean() }), req.body);
-      return setHabitDay(uid(req), req.params.id, day, b.done as boolean);
+      const b = parse(
+        z.object({ done: z.boolean(), value: z.number().finite().min(0).max(1000000).nullable().optional() }),
+        req.body
+      );
+      return setHabitDay(uid(req), req.params.id, day, b.done as boolean, b.value as number | null | undefined);
     })
   );
   r.put(

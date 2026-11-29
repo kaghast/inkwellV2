@@ -21,7 +21,7 @@ import type { DriveFileRef } from "./src/db/schema";
 import { db, pool, initDatabaseSchema, users, notes, tags, people, locations, categories, itemGroups, reminders, files, noteTypes, kanbanColumns, noteVersions, stickers, phrases, areas, googleIntegrations } from "./src/db/index";
 import { generateTextEmbedding } from "./src/lib/embeddings";
 import { normalizePeriod, periodEnd, periodStart, type NotePeriod } from "./src/lib/period";
-import { setTaskStateInMarkdown, TASK_STATES, type TaskState } from "./src/lib/tasks";
+import { setTaskStateInMarkdown, countTasks, TASK_STATES, type TaskState } from "./src/lib/tasks";
 import {
   genId, TAG_RE, MENTION_RE, extractTags, extractPeople, extractReminders, ensureTags, ensurePeople,
   syncReminders, saveNoteVersion, todayIso, nowDatetimeIso, normalizeDateToIso, dateForPeriod,
@@ -55,7 +55,19 @@ import {
   formatGoogleOAuthError,
   verifyFirebaseIdToken,
 } from "./server/services/googleAuth";
-import { blokToPlainText, ensureBlokJson, isBlokContent } from "./src/lib/blokContent";
+import {
+  blokToPlainText,
+  ensureBlokJson,
+  extractBlockLocationIds,
+  isBlokContent,
+  parseBlokContent,
+} from "./src/lib/blokContent";
+import {
+  TAG_TYPES,
+  normalizeTagCustomField,
+  normalizeTagName,
+  normalizeTagType,
+} from "./src/lib/tagValues";
 import { migrateMarkdownNotesToBlok, migrateVisualModesToBlokBlocks } from "./server/services/migrateToBlok";
 
 async function normalizeNoteContentForStorage(
@@ -2953,43 +2965,80 @@ api.get("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
     }
 
     if (targetTags.length > 0) {
-      filtered = filtered.filter((n) => targetTags.every((t) => n.tags.includes(t)));
+      filtered = filtered.filter((n) => {
+        const noteTags = new Set<string>([
+          ...(n.tags || []).map((t) => String(t).toLowerCase()),
+          ...extractTags(n.content || ""),
+        ]);
+        return targetTags.every((t) => noteTags.has(t));
+      });
     }
 
     if (targetPeople.length > 0) {
-      filtered = filtered.filter((n) => targetPeople.every((p) => n.people.includes(p)));
+      filtered = filtered.filter((n) => {
+        const notePeople = new Set<string>([
+          ...(n.people || []).map((p) => String(p).toLowerCase()),
+          ...extractPeople(n.content || ""),
+        ]);
+        return targetPeople.every((p) => notePeople.has(p));
+      });
     }
 
     if (targetLocs.length > 0) {
-      filtered = filtered.filter((n) => n.location_id && targetLocs.includes(n.location_id));
+      filtered = filtered.filter((n) => {
+        if (n.location_id && targetLocs.includes(n.location_id)) return true;
+        const blockLocIds = extractBlockLocationIds(n.content || "");
+        return blockLocIds.some((id) => targetLocs.includes(id));
+      });
     }
 
     // Quick filter across all notes (incomplete tasks, completed tasks, reminders, images, pinned)
     if (rawFilter && typeof rawFilter === "string" && rawFilter !== "all") {
       if (rawFilter === "incomplete_tasks") {
-        filtered = filtered.filter((n) => /(^|\n)\s*- \[ \]/m.test(n.content));
+        filtered = filtered.filter((n) => {
+          const { total, done } = countTasks(n.content || "");
+          return total > done;
+        });
       } else if (rawFilter === "completed_tasks") {
-        filtered = filtered.filter((n) => /(^|\n)\s*- \[[xX]\]/m.test(n.content));
+        filtered = filtered.filter((n) => countTasks(n.content || "").done > 0);
       } else if (rawFilter === "with_reminders") {
-        filtered = filtered.filter((n) => n.content.includes("```reminder"));
+        filtered = filtered.filter((n) => extractReminders(n.content || "").length > 0);
       } else if (rawFilter === "with_images") {
-        filtered = filtered.filter((n) => /!\[[^\]]*\]\([^)]+\)/.test(n.content));
+        filtered = filtered.filter((n) => {
+          const doc = parseBlokContent(n.content || "");
+          if (doc) {
+            return doc.blocks.some(
+              (b) => b.type === "image" && Boolean((b.data as any)?.file?.url || (b.data as any)?.url)
+            );
+          }
+          return /!\[[^\]]*\]\([^)]+\)/.test(n.content || "");
+        });
       } else if (rawFilter === "pinned_only") {
         filtered = filtered.filter((n) => Boolean(n.pinned));
       }
     }
 
-    // Backend Search across Title, Content, Tags, People
+    // Backend Search across Title, Plain-Text Blocks, Tags, People, Drive Files (Turkish-aware fold)
     if (q && typeof q === "string" && q.trim()) {
-      const queryStr = q.trim().toLowerCase();
-      filtered = filtered.filter(
-        (n) =>
-          n.title.toLowerCase().includes(queryStr) ||
-          n.content.toLowerCase().includes(queryStr) ||
-          n.tags.some((t) => t.toLowerCase().includes(queryStr)) ||
-          n.people.some((p) => p.toLowerCase().includes(queryStr)) ||
-          (n.drive_files || []).some((f: any) => String(f?.name || "").toLowerCase().includes(queryStr))
-      );
+      const foldSearch = (s: string) =>
+        String(s || "")
+          .replace(/İ/g, "i")
+          .replace(/I/g, "i")
+          .replace(/ı/g, "i")
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "");
+      const queryFolded = foldSearch(q.trim());
+      filtered = filtered.filter((n) => {
+        const plain = n.is_encrypted ? "" : blokToPlainText(n.content || "");
+        return (
+          foldSearch(n.title).includes(queryFolded) ||
+          foldSearch(plain).includes(queryFolded) ||
+          n.tags.some((t) => foldSearch(t).includes(queryFolded)) ||
+          n.people.some((p) => foldSearch(p).includes(queryFolded)) ||
+          (n.drive_files || []).some((f: any) => foldSearch(String(f?.name || "")).includes(queryFolded))
+        );
+      });
     }
 
     // Backend Sorting (newest first / oldest first)
@@ -3609,21 +3658,33 @@ api.delete("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Resp
 });
 
 // ---------------------------------------------------------------------------
-// Tags Endpoints
+// Tags Endpoints (includes typed tags: plain, habit, timelog)
 // ---------------------------------------------------------------------------
+function serializeTagRow(t: typeof tags.$inferSelect) {
+  const tagType = normalizeTagType(t.tagType);
+  return {
+    tag_id: t.tagId,
+    user_id: t.userId,
+    name: t.name,
+    group_id: t.groupId,
+    tag_type: tagType,
+    custom_field: normalizeTagCustomField(tagType, t.customField),
+    color: t.color || null,
+    archived: Boolean(t.archived),
+    created_at: t.createdAt.toISOString(),
+  };
+}
+
 api.get("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const q = req.query.q ? String(req.query.q).toLowerCase() : "";
+  const typeFilter = req.query.tag_type ? String(req.query.tag_type).toLowerCase() : "";
   try {
-    let query = db.select().from(tags).where(eq(tags.userId, userId));
-    const items = await query;
-    let filtered = items.map((t) => ({
-      tag_id: t.tagId,
-      user_id: t.userId,
-      name: t.name,
-      group_id: t.groupId,
-      created_at: t.createdAt.toISOString(),
-    }));
+    const items = await db.select().from(tags).where(eq(tags.userId, userId));
+    let filtered = items.map(serializeTagRow);
+    if (typeFilter && (TAG_TYPES as readonly string[]).includes(typeFilter)) {
+      filtered = filtered.filter((t) => t.tag_type === typeFilter);
+    }
     if (q) {
       filtered = filtered.filter((t) => t.name.startsWith(q) || t.name.includes(q));
     }
@@ -3634,10 +3695,66 @@ api.get("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
   }
 });
 
+api.post("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const userId = req.user!.userId;
+  const { name, group_id, tag_type, custom_field, color } = req.body || {};
+
+  const cleanName = normalizeTagName(String(name || ""));
+  if (!cleanName || cleanName.length > 64) {
+    return res.status(400).json({ detail: "Geçerli bir etiket adı girin (en fazla 64 karakter)" });
+  }
+  if (tag_type !== undefined && !(TAG_TYPES as readonly string[]).includes(String(tag_type))) {
+    return res.status(400).json({ detail: "Geçersiz etiket türü" });
+  }
+  if (color !== undefined && color !== null && !/^#[0-9a-fA-F]{6}$/.test(String(color))) {
+    return res.status(400).json({ detail: "Geçersiz renk kodu" });
+  }
+
+  const resolvedType = normalizeTagType(tag_type);
+  const resolvedCustomField = normalizeTagCustomField(resolvedType, custom_field);
+
+  try {
+    const existing = await db
+      .select()
+      .from(tags)
+      .where(and(eq(tags.userId, userId), eq(tags.name, cleanName)))
+      .limit(1);
+    if (existing.length > 0) {
+      return res.status(400).json({ detail: "Bu isimde bir etiket zaten var" });
+    }
+
+    const tagId = genId("tag");
+    const [created] = await db
+      .insert(tags)
+      .values({
+        tagId,
+        userId,
+        name: cleanName,
+        groupId: group_id || null,
+        tagType: resolvedType,
+        customField: resolvedCustomField,
+        color: color || null,
+        archived: false,
+      })
+      .returning();
+
+    res.json(serializeTagRow(created));
+  } catch (err: any) {
+    res.status(500).json({ detail: "Etiket oluşturulamadı", error: err.message });
+  }
+});
+
 api.put("/tags/:tag_id", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const tagId = req.params.tag_id;
-  const { name, group_id } = req.body || {};
+  const { name, group_id, tag_type, custom_field, color, archived } = req.body || {};
+
+  if (tag_type !== undefined && !(TAG_TYPES as readonly string[]).includes(String(tag_type))) {
+    return res.status(400).json({ detail: "Geçersiz etiket türü" });
+  }
+  if (color !== undefined && color !== null && color !== "" && !/^#[0-9a-fA-F]{6}$/.test(String(color))) {
+    return res.status(400).json({ detail: "Geçersiz renk kodu" });
+  }
 
   try {
     const found = await db.select().from(tags).where(and(eq(tags.tagId, tagId), eq(tags.userId, userId))).limit(1);
@@ -3646,25 +3763,44 @@ api.put("/tags/:tag_id", authMiddleware, async (req: AuthRequest, res: Response)
     }
     const currentTag = found[0];
 
-    const updateObj: any = {};
+    const updateObj: Record<string, any> = {};
     if (group_id !== undefined) updateObj.groupId = group_id || null;
+    if (color !== undefined) updateObj.color = color || null;
+    if (archived !== undefined) updateObj.archived = Boolean(archived);
 
-    if (name) {
-      const newName = name.trim().toLowerCase();
+    const nextTagType = tag_type !== undefined ? normalizeTagType(tag_type) : normalizeTagType(currentTag.tagType);
+    if (tag_type !== undefined) {
+      updateObj.tagType = nextTagType;
+    }
+    if (tag_type !== undefined || custom_field !== undefined) {
+      updateObj.customField = normalizeTagCustomField(
+        nextTagType,
+        custom_field !== undefined ? custom_field : currentTag.customField
+      );
+    }
+
+    if (name !== undefined) {
+      const newName = normalizeTagName(String(name || ""));
+      if (!newName || newName.length > 64) {
+        return res.status(400).json({ detail: "Geçerli bir etiket adı girin" });
+      }
       if (currentTag.name !== newName) {
         const conflict = await db.select().from(tags).where(and(eq(tags.userId, userId), eq(tags.name, newName))).limit(1);
         if (conflict.length > 0) {
-          return res.status(400).json({ detail: "Tag name already exists" });
+          return res.status(400).json({ detail: "Bu isimde bir etiket zaten var" });
         }
         updateObj.name = newName;
 
         const oldName = currentTag.name;
         const userNotes = await db.select().from(notes).where(eq(notes.userId, userId));
-        const regex = new RegExp(`(?<!\\S)#${escapeRegExp(oldName)}(?!\\w)`, "gui");
+        // Preserves optional parenthesized value: #old(true) -> #new(true)
+        const regex = new RegExp(`(?<!\\S)#${escapeRegExp(oldName)}(?=$|[\\s.,;:!?\\]})"'\\(])`, "gui");
         for (const n of userNotes) {
-          if (n.tags && n.tags.includes(oldName)) {
-            const newContent = n.content.replace(regex, () => `#${newName}`);
-            const newTags = n.tags.map((t) => (t === oldName ? newName : t));
+          const hasTag = (n.tags && n.tags.includes(oldName)) || regex.test(n.content || "");
+          regex.lastIndex = 0;
+          if (hasTag) {
+            const newContent = (n.content || "").replace(regex, () => `#${newName}`);
+            const newTags = Array.from(new Set((n.tags || []).map((t) => (t === oldName ? newName : t))));
             await db.update(notes).set({ content: newContent, tags: newTags, updatedAt: new Date() }).where(eq(notes.noteId, n.noteId));
           }
         }
@@ -3672,17 +3808,11 @@ api.put("/tags/:tag_id", authMiddleware, async (req: AuthRequest, res: Response)
     }
 
     if (Object.keys(updateObj).length > 0) {
-      await db.update(tags).set(updateObj).where(eq(tags.tagId, tagId));
+      await db.update(tags).set(updateObj).where(and(eq(tags.tagId, tagId), eq(tags.userId, userId)));
     }
 
-    const updated = (await db.select().from(tags).where(eq(tags.tagId, tagId)).limit(1))[0];
-    res.json({
-      tag_id: updated.tagId,
-      user_id: updated.userId,
-      name: updated.name,
-      group_id: updated.groupId,
-      created_at: updated.createdAt.toISOString(),
-    });
+    const updated = (await db.select().from(tags).where(and(eq(tags.tagId, tagId), eq(tags.userId, userId))).limit(1))[0];
+    res.json(serializeTagRow(updated));
   } catch (err: any) {
     res.status(500).json({ detail: "Etiket güncellenemedi", error: err.message });
   }

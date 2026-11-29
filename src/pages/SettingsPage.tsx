@@ -4,6 +4,7 @@ import GoogleCalendarSettings from "@/components/settings/GoogleCalendarSettings
 import AiSettings from "@/components/settings/AiSettings";
 import BillingSettings from "@/components/settings/BillingSettings";
 import TeamSettings from "@/components/settings/TeamSettings";
+import SpacesSettings from "@/components/settings/SpacesSettings";
 import { saasApi } from "@/lib/saasApi";
 import TemplatesSettings from "@/components/settings/TemplatesSettings";
 import GoogleDriveFilesSettings from "@/components/settings/GoogleDriveFilesSettings";
@@ -80,7 +81,7 @@ import {
 import { toast } from "sonner";
 import type { User } from "@/types";
 
-type SettingsTab = "appearance" | "note_types" | "templates" | "ai" | "billing" | "team" | "integrations" | "drive" | "export_import" | "account";
+type SettingsTab = "appearance" | "spaces" | "note_types" | "templates" | "ai" | "billing" | "team" | "integrations" | "drive" | "export_import" | "account";
 
 const FILTER_OPTIONS: { id: NoteDefaultFilter; label: string; desc: string; icon: any }[] = [
   {
@@ -423,6 +424,20 @@ export default function SettingsPage() {
 
           <button
             type="button"
+            onClick={() => handleTabChange("spaces")}
+            data-testid="settings-tab-spaces"
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-all text-left cursor-pointer ${
+              activeTab === "spaces"
+                ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+                : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+            }`}
+          >
+            <Layers className={`w-4 h-4 shrink-0 ${activeTab === "spaces" ? "text-primary-foreground" : "text-primary"}`} />
+            <span className="truncate flex-1">Çalışma Alanları</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleTabChange("note_types")}
             data-testid="settings-tab-note-types"
             className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-all text-left cursor-pointer ${
@@ -730,6 +745,9 @@ export default function SettingsPage() {
               </div>
             </div>
           )}
+
+          {/* TAB: Çalışma Alanları */}
+          {activeTab === "spaces" && <SpacesSettings />}
 
           {/* TAB: Not Tipleri & Parametreler */}
           {activeTab === "note_types" && <NoteTypeManager />}

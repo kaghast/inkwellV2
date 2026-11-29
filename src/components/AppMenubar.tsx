@@ -33,7 +33,10 @@ import {
   ListTree,
   Flame,
   ListChecks,
+  ChevronDown,
+  Check,
 } from "lucide-react";
+import { toast } from "sonner";
 import CaptureBar from "@/components/capture/CaptureBar";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -67,7 +70,8 @@ export default function AppMenubar({
   const { user, logout } = useAuth();
   const { theme, toggle } = useTheme();
   const { reminders, unreadCount, markAsRead, markAllAsRead } = useReminders();
-  const { inbox, openPalette } = useWorkspace();
+  const { inbox, openPalette, spaces, activeSpace, activeSpaceId, setActiveSpaceId } = useWorkspace();
+  const activeSpaces = spaces.filter((s) => !s.archived);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigate = useNavigate();
@@ -135,7 +139,6 @@ export default function AppMenubar({
       ],
     },
   ];
-  const tailNav: NavItem[] = [{ label: "Bölümler", path: "/spaces", icon: Layers, testId: "nav-spaces", match: (p) => p.startsWith("/spaces") }];
   const isActive = (item: NavItem) => (item.match ? item.match(location.pathname) : location.pathname === item.path);
 
   const railLink = (item: NavItem) => {
@@ -208,24 +211,87 @@ export default function AppMenubar({
 
         {/* Right Area: Inkwell Logo + Başlık & Bildirimler & Tema & Kişisel Menü */}
         <div className="flex items-center justify-end gap-2 sm:gap-3 shrink-0 md:shrink md:flex-1 md:basis-0 md:min-w-0">
-          {/* Inkwell Logo ve Başlık (Header üzerinde sağda) */}
-          <Link
-            to="/"
-            className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg hover:bg-muted/50 transition-colors group cursor-pointer"
-            data-testid="header-logo-link"
-          >
-            <div className="w-7 h-7 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-all shadow-2xs">
-              <Feather className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </div>
-            <div className="flex flex-col">
-              <span className="font-serif text-base font-bold tracking-tight text-foreground leading-none">
-                Inkwell
-              </span>
-              <span className="hidden sm:inline-block text-[9px] font-mono text-muted-foreground leading-none mt-0.5">
-                v2
-              </span>
-            </div>
-          </Link>
+          {/* Inkwell Logo ve Başlık + Çalışma Alanı Seçici (Header üzerinde sağda) */}
+          <div className="flex items-center gap-1.5">
+            <Link
+              to="/"
+              className="hidden sm:flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-muted/50 transition-colors group cursor-pointer"
+              data-testid="header-logo-link"
+            >
+              <div className="w-7 h-7 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-all shadow-2xs">
+                <Feather className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </div>
+              <div className="flex flex-col">
+                <span className="font-serif text-base font-bold tracking-tight text-foreground leading-none">
+                  Inkwell
+                </span>
+                <span className="hidden sm:inline-block text-[9px] font-mono text-muted-foreground leading-none mt-0.5">
+                  v2
+                </span>
+              </div>
+            </Link>
+
+            {/* Çalışma Alanı Dropdown Seçici (Inkwell logosunun hemen yanında) */}
+            {u && u.user_id && activeSpaces.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="header-workspace-switcher"
+                    title={`Aktif çalışma alanı: ${activeSpace?.name || "Çalışma alanı"}`}
+                    className="flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-lg border border-border/80 bg-card/80 hover:bg-muted/70 hover:border-border text-xs font-medium text-foreground transition-colors cursor-pointer max-w-[116px] sm:max-w-[160px]"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: activeSpace?.color || "#6366f1" }}
+                    />
+                    <span className="truncate">{activeSpace?.name || "Çalışma alanı"}</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-60 bg-popover border-border shadow-xl mt-1">
+                  <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" /> Çalışma Alanları
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <div className="max-h-64 overflow-y-auto">
+                    {activeSpaces.map((s) => {
+                      const selected = s.space_id === activeSpaceId;
+                      return (
+                        <DropdownMenuItem
+                          key={s.space_id}
+                          onClick={() => {
+                            if (!selected) {
+                              setActiveSpaceId(s.space_id);
+                              toast.success(`Aktif çalışma alanı: ${s.name}`);
+                            }
+                          }}
+                          data-testid={`header-workspace-option-${s.space_id}`}
+                          className={`cursor-pointer flex items-center gap-2 ${selected ? "bg-primary/10 text-primary font-semibold" : ""}`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: s.color || "#6366f1" }}
+                          />
+                          <span className="flex-1 truncate">{s.name}</span>
+                          <span className="text-[10px] font-mono text-muted-foreground">{s.object_count}</span>
+                          {selected && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </div>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => navigate("/settings?tab=spaces")}
+                    data-testid="header-workspace-manage"
+                    className="cursor-pointer text-muted-foreground hover:text-foreground"
+                  >
+                    <Settings className="w-3.5 h-3.5 mr-2" /> Çalışma alanlarını yönet
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
 
           <div className="h-4 w-[1px] bg-border/80 hidden sm:block" />
 
@@ -449,8 +515,6 @@ export default function AppMenubar({
                 </DropdownMenu>
               );
             })}
-            <div className="w-6 h-[1px] bg-border/80 my-1" />
-            {tailNav.map(railLink)}
           </nav>
         </div>
 
@@ -508,6 +572,43 @@ export default function AppMenubar({
               </Button>
             </div>
 
+            {activeSpaces.length > 0 && (
+              <div className="mb-3 rounded-lg border border-border/80 bg-secondary/30 p-2">
+                <div className="flex items-center justify-between px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span>Çalışma Alanı</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      navigate("/settings?tab=spaces");
+                    }}
+                    className="text-primary hover:underline normal-case font-medium cursor-pointer"
+                  >
+                    Yönet
+                  </button>
+                </div>
+                <select
+                  value={activeSpaceId || ""}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    const found = activeSpaces.find((s) => s.space_id === nextId);
+                    if (found) {
+                      setActiveSpaceId(found.space_id);
+                      toast.success(`Aktif çalışma alanı: ${found.name}`);
+                    }
+                  }}
+                  aria-label="Aktif çalışma alanı"
+                  className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none"
+                >
+                  {activeSpaces.map((s) => (
+                    <option key={s.space_id} value={s.space_id}>
+                      {s.name} ({s.object_count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="mb-4">
               <Link
                 to="/new"
@@ -520,7 +621,7 @@ export default function AppMenubar({
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-1">
-              {[{ label: "", items: primaryNav }, ...groups.map((g) => ({ label: g.label, items: g.items })), { label: "", items: tailNav }].map((sec, si) => (
+              {[{ label: "", items: primaryNav }, ...groups.map((g) => ({ label: g.label, items: g.items }))].map((sec, si) => (
                 <div key={si} className="space-y-1">
                   {sec.label && <div className="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{sec.label}</div>}
                   {sec.items.map((item) => {

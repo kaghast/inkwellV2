@@ -18,7 +18,7 @@ const MAX_FILE = 25 * 1024 * 1024;
  */
 export default function CaptureBar() {
   const navigate = useNavigate();
-  const { registerCaptureFocus } = useWorkspace();
+  const { registerCaptureFocus, activeSpace, activeSpaceId, refreshSpaces } = useWorkspace();
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,11 +64,13 @@ export default function CaptureBar() {
         file_id: fileId,
         source: file ? (file.type.startsWith("image/") ? "image" : "file") : url && text.trim() === url ? "paste" : "quick",
         mode: direct ? "direct" : "inbox",
+        space_id: activeSpaceId || undefined,
       });
       reset();
       notifyInboxChanged();
       if (direct && res.object_id) {
-        toast.success("Not olarak kaydedildi");
+        refreshSpaces();
+        toast.success(activeSpace ? `"${activeSpace.name}" çalışma alanına not olarak kaydedildi` : "Not olarak kaydedildi");
         navigate(objectPath({ slug: res.slug, note_id: res.object_id }));
       } else {
         toast.success("Gelen kutusuna eklendi", {
@@ -191,8 +193,19 @@ export default function CaptureBar() {
                   inputRef.current?.focus();
                 }}
               />
-              <span className="flex-1 text-muted-foreground hidden sm:block">
-                <kbd className="font-mono">Enter</kbd> gelen kutusu · <kbd className="font-mono">Ctrl+Enter</kbd> doğrudan not · <kbd className="font-mono">Esc</kbd> kapat
+              <span className="flex-1 text-muted-foreground hidden sm:flex items-center gap-2 min-w-0">
+                {activeSpace && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded bg-secondary/70 border border-border/70 px-1.5 py-0.5 text-[11px] font-medium text-foreground shrink-0"
+                    title={`Aktif çalışma alanı: ${activeSpace.name}`}
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: activeSpace.color || "#6366f1" }} />
+                    <span className="max-w-[110px] truncate">{activeSpace.name}</span>
+                  </span>
+                )}
+                <span className="truncate">
+                  <kbd className="font-mono">Enter</kbd> gelen kutusu · <kbd className="font-mono">Ctrl+Enter</kbd> doğrudan not · <kbd className="font-mono">Esc</kbd> kapat
+                </span>
               </span>
               <button
                 type="button"

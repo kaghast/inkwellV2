@@ -52,7 +52,7 @@ export default function TodayPage() {
   const date = param && /^\d{4}-\d{2}-\d{2}$/.test(param) ? param : todayKey;
   const isToday = date === todayKey;
   const [data, setData] = useState<TodayData | null>(null);
-  const { templates, openTemplate } = useWorkspace();
+  const { templates, openTemplate, activeSpaceId, refreshSpaces } = useWorkspace();
   const [reloadKey, setReloadKey] = useState(0);
   const [cal, setCal] = useState(() => ({ year: +date.slice(0, 4), month: +date.slice(5, 7) }));
   const [counts, setCounts] = useState<CalendarCounts>({});
@@ -132,8 +132,9 @@ export default function TodayPage() {
 
   async function addToDay(text: string, kind: QuickKind) {
     if (kind === "object") {
-      await wsApi.capture({ text: text.trim(), mode: "direct", source: "quick", captured_on: date });
+      await wsApi.capture({ text: text.trim(), mode: "direct", source: "quick", captured_on: date, space_id: activeSpaceId || undefined });
       notifyInboxChanged();
+      refreshSpaces();
       toast.success("Ayrı not olarak eklendi ve günlük nota bağlandı");
       return;
     }

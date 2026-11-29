@@ -354,6 +354,32 @@ const DDL_STEPS: Array<{ id: string; statements: string[] }> = [
       )`,
     ],
   },
+  {
+    // Convert habits into typed tags on the existing `tags` table (no new table).
+    id: "2026_11_29_013_typed_tags_habits",
+    statements: [
+      `ALTER TABLE tags ADD COLUMN IF NOT EXISTS tag_type TEXT NOT NULL DEFAULT 'plain'`,
+      `ALTER TABLE tags ADD COLUMN IF NOT EXISTS custom_field JSONB`,
+      `ALTER TABLE tags ADD COLUMN IF NOT EXISTS color TEXT`,
+      `ALTER TABLE tags ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT false`,
+      // Migrate any legacy rows from `habits` into `tags` (idempotent; preserves habit_id as tag_id when absent)
+      `INSERT INTO tags (tag_id, user_id, name, tag_type, custom_field, color, archived, created_at)
+       SELECT h.habit_id,
+              h.user_id,
+              lower(regexp_replace(trim(h.name), '\\s+', '-', 'g')),
+              'habit',
+              '{"valueType":"boolean"}'::jsonb,
+              h.color,
+              h.archived,
+              h.created_at
+       FROM habits h
+       WHERE NOT EXISTS (
+         SELECT 1 FROM tags t
+         WHERE t.user_id = h.user_id
+           AND (t.tag_id = h.habit_id OR t.name = lower(regexp_replace(trim(h.name), '\\s+', '-', 'g')))
+       )`,
+    ],
+  },
 ];
 
 function lit(value: string): string {

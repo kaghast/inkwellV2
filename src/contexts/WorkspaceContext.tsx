@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import api from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { INBOX_CHANGED, wsApi, type InboxCounts, type Space, type TemplateInfo } from "@/lib/workspaceApi";
+import { readStoredSpaceId, resolveActiveSpaceId, writeStoredSpaceId } from "@/lib/activeSpace";
 import type { NoteType } from "@/types";
 
 type PaletteMode = "all" | "search" | "actions" | "task" | "template";
@@ -12,6 +13,9 @@ interface WorkspaceCtx {
   refreshInbox: () => void;
   spaces: Space[];
   refreshSpaces: () => void;
+  activeSpaceId: string | null;
+  activeSpace: Space | null;
+  setActiveSpaceId: (spaceId: string) => void;
   noteTypes: NoteType[];
   typeById: (id?: string | null) => NoteType | undefined;
   paletteOpen: boolean;
@@ -40,6 +44,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [inbox, setInbox] = useState<InboxCounts | null>(null);
   const [spaces, setSpaces] = useState<Space[]>([]);
+  const [preferredSpaceId, setPreferredSpaceId] = useState<string | null>(() => readStoredSpaceId());
   const [noteTypes, setNoteTypes] = useState<NoteType[]>([]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<PaletteMode>("all");
@@ -59,9 +64,34 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     wsApi.spaces().then(setSpaces).catch(() => undefined);
   }, [user]);
 
+  const activeSpaceId = useMemo(
+    () => resolveActiveSpaceId(spaces, preferredSpaceId),
+    [spaces, preferredSpaceId]
+  );
+
+  const activeSpace = useMemo(
+    () => (activeSpaceId ? spaces.find((s) => s.space_id === activeSpaceId) ?? null : null),
+    [spaces, activeSpaceId]
+  );
+
+  const setActiveSpaceId = useCallback((spaceId: string) => {
+    setPreferredSpaceId(spaceId);
+    writeStoredSpaceId(spaceId);
+  }, []);
+
+  // Keep localStorage synced when resolved active space auto-heals (e.g. archived/deleted space)
+  useEffect(() => {
+    if (spaces.length === 0) return;
+    if (activeSpaceId && activeSpaceId !== preferredSpaceId) {
+      setPreferredSpaceId(activeSpaceId);
+      writeStoredSpaceId(activeSpaceId);
+    }
+  }, [spaces.length, activeSpaceId, preferredSpaceId]);
+
   useEffect(() => {
     if (!user) {
       setInbox(null);
+      setSpaces([]);
       return;
     }
     refreshInbox();
@@ -111,7 +141,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (pendingG && now - pendingG < 1200) {
         pendingG = 0;
-        const dest = { h: "/", i: "/inbox", t: "/", k: "/all-notes", s: "/spaces", m: "/journal/month", j: "/journal" }[e.key.toLowerCase()];
+        const dest = { h: "/", i: "/inbox", t: "/", k: "/all-notes", s: "/settings?tab=spaces", m: "/journal/month", j: "/journal" }[e.key.toLowerCase()];
         if (dest) {
           e.preventDefault();
           navigate(dest);
@@ -140,6 +170,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       refreshInbox,
       spaces,
       refreshSpaces,
+      activeSpaceId,
+      activeSpace,
+      setActiveSpaceId,
       noteTypes,
       typeById: (id) => noteTypes.find((t) => t.type_id === (id || "type_plain")),
       paletteOpen,
@@ -155,7 +188,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       },
       focusCapture,
     }),
-    [inbox, refreshInbox, spaces, refreshSpaces, noteTypes, paletteOpen, paletteMode, openPalette, closePalette, templateKey, templates, refreshTemplates, focusCapture]
+    [inbox, refreshInbox, spaces, refreshSpaces, activeSpaceId, activeSpace, setActiveSpaceId, noteTypes, paletteOpen, paletteMode, openPalette, closePalette, templateKey, templates, refreshTemplates, focusCapture]
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

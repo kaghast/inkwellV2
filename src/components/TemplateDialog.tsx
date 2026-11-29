@@ -21,7 +21,7 @@ const lines = (s: string) => s.split(/\n|,/).map((x) => x.trim()).filter(Boolean
 
 export default function TemplateDialog() {
   const navigate = useNavigate();
-  const { templateKey, openTemplate, templates } = useWorkspace();
+  const { templateKey, openTemplate, templates, activeSpaceId, refreshSpaces } = useWorkspace();
   const [title, setTitle] = useState("");
   const [people, setPeople] = useState("");
   const [project, setProject] = useState("");
@@ -52,11 +52,15 @@ export default function TemplateDialog() {
     e.preventDefault();
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { title: title.trim() || undefined };
+      const body: Record<string, unknown> = {
+        title: title.trim() || undefined,
+        ...(activeSpaceId ? { space_id: activeSpaceId } : {}),
+      };
       if (templateKey === "meeting") Object.assign(body, { people: lines(people), project: project.trim() || undefined });
       if (templateKey === "project") Object.assign(body, { tasks: lines(list), goal: goal.trim() || undefined });
       if (templateKey === "research") Object.assign(body, { questions: lines(list), papers: lines(papers) });
       const r = await wsApi.applyTemplate(templateKey!, body);
+      refreshSpaces();
       toast.success(`${r.created.length} nesne oluşturuldu, ${r.relations} ilişki kuruldu`);
       openTemplate(null);
       navigate(objectPath({ slug: r.slug, note_id: r.primary_id }));

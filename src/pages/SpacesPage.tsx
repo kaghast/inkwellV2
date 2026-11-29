@@ -1,24 +1,23 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Archive, ArchiveRestore, Layers, Plus, Pencil, Check, X } from "lucide-react";
+import { Archive, ArchiveRestore, Layers, Plus, Pencil, Check, X, Settings } from "lucide-react";
 import PageShell, { Empty, Section } from "@/components/PageShell";
 import TypeIcon from "@/components/TypeIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import api, { formatApiError } from "@/lib/api";
+import { SPACE_COLORS } from "@/lib/activeSpace";
 import { objectPath, wsApi, type Space } from "@/lib/workspaceApi";
 import type { Note } from "@/types";
-
-const COLORS = ["#6366f1", "#0ea5e9", "#22c55e", "#f59e0b", "#ef4444", "#ec4899", "#64748b"];
 
 export default function SpacesPage() {
   const { spaceId } = useParams();
   const navigate = useNavigate();
-  const { spaces, refreshSpaces, typeById } = useWorkspace();
+  const { spaces, refreshSpaces, activeSpaceId, setActiveSpaceId, typeById } = useWorkspace();
   const [name, setName] = useState("");
-  const [color, setColor] = useState(COLORS[0]);
+  const [color, setColor] = useState<string>(SPACE_COLORS[0]);
   const [creating, setCreating] = useState(false);
   const [objects, setObjects] = useState<Note[] | null>(null);
   const [rename, setRename] = useState<string | null>(null);
@@ -46,6 +45,7 @@ export default function SpacesPage() {
       setName("");
       setCreating(false);
       refreshSpaces();
+      setActiveSpaceId(s.space_id);
       navigate(`/spaces/${s.space_id}`);
     } catch (err) {
       toast.error(formatApiError(err));
@@ -67,14 +67,36 @@ export default function SpacesPage() {
 
   return (
     <PageShell
-      title={current ? current.name : "Bölümler"}
-      subtitle={current ? `${current.object_count} nesne` : "Her bölüm kendi nesnelerini tutar. Takım bölümleri ve yetkiler sonraki aşamada gelir."}
+      title={current ? current.name : "Çalışma Alanları"}
+      subtitle={current ? `${current.object_count} not` : "Her çalışma alanı kendi notlarını tutar. Aktif çalışma alanını üst menüden değiştirebilirsiniz."}
       wide
       actions={
         current ? (
-          <Button size="sm" variant="outline" onClick={() => navigate("/spaces")}>Tüm bölümler</Button>
+          <div className="flex items-center gap-2">
+            {!current.archived && current.space_id !== activeSpaceId && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setActiveSpaceId(current.space_id);
+                  toast.success(`Aktif çalışma alanı: ${current.name}`);
+                }}
+              >
+                Aktif yap
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => navigate("/settings?tab=spaces")}>
+              <Settings className="w-3.5 h-3.5 mr-1" /> Ayarlarda yönet
+            </Button>
+          </div>
         ) : (
-          <Button size="sm" onClick={() => setCreating(true)} data-testid="space-create-btn"><Plus className="w-4 h-4 mr-1" /> Yeni bölüm</Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => navigate("/settings?tab=spaces")}>
+              <Settings className="w-3.5 h-3.5 mr-1" /> Ayarlar
+            </Button>
+            <Button size="sm" onClick={() => setCreating(true)} data-testid="space-create-btn">
+              <Plus className="w-4 h-4 mr-1" /> Yeni çalışma alanı
+            </Button>
+          </div>
         )
       }
     >
@@ -82,9 +104,9 @@ export default function SpacesPage() {
         <>
           {creating && (
             <form onSubmit={create} className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
-              <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Bölüm adı (ör. İş, Araştırma)" className="h-8 max-w-xs" aria-label="Bölüm adı" />
+              <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Çalışma alanı adı (ör. İş, Araştırma)" className="h-8 max-w-xs" aria-label="Çalışma alanı adı" />
               <div className="flex gap-1" role="radiogroup" aria-label="Renk">
-                {COLORS.map((c) => (
+                {SPACE_COLORS.map((c) => (
                   <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={c} onClick={() => setColor(c)} className={`h-5 w-5 rounded-full border-2 ${color === c ? "border-foreground" : "border-transparent"}`} style={{ background: c }} />
                 ))}
               </div>
@@ -94,7 +116,7 @@ export default function SpacesPage() {
           )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {active.map((s) => (
-              <div key={s.space_id} className="group rounded-lg border border-border bg-card p-4">
+              <div key={s.space_id} className={`group rounded-lg border bg-card p-4 ${s.space_id === activeSpaceId ? "border-primary/60 ring-1 ring-primary/20" : "border-border"}`}>
                 <div className="flex items-center gap-2">
                   <span className="h-3 w-3 rounded-full" style={{ background: s.color || "#64748b" }} />
                   {rename === s.space_id ? (
@@ -102,11 +124,24 @@ export default function SpacesPage() {
                   ) : (
                     <Link to={`/spaces/${s.space_id}`} className="flex-1 truncate font-medium hover:underline">{s.name}</Link>
                   )}
+                  {s.space_id === activeSpaceId && <span className="text-[10px] font-semibold text-primary">Aktif</span>}
                   {s.is_default && <span className="text-[10px] text-muted-foreground">Varsayılan</span>}
                 </div>
                 <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-                  <span>{s.object_count} nesne</span>
+                  <span>{s.object_count} not</span>
                   <span className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                    {s.space_id !== activeSpaceId && (
+                      <button
+                        type="button"
+                        className="rounded px-1.5 py-0.5 text-[11px] hover:bg-muted text-foreground"
+                        onClick={() => {
+                          setActiveSpaceId(s.space_id);
+                          toast.success(`Aktif çalışma alanı: ${s.name}`);
+                        }}
+                      >
+                        Aktif yap
+                      </button>
+                    )}
                     <button type="button" className="rounded p-1 hover:bg-muted" aria-label="Yeniden adlandır" onClick={() => setRename(s.space_id)}><Pencil className="w-3.5 h-3.5" /></button>
                     {!s.is_default && (
                       <button type="button" className="rounded p-1 hover:bg-muted" aria-label="Arşivle" onClick={() => update(s, { archived: true })}><Archive className="w-3.5 h-3.5" /></button>
@@ -121,7 +156,7 @@ export default function SpacesPage() {
               <ul className="space-y-1">
                 {archived.map((s) => (
                   <li key={s.space_id} className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Layers className="w-3.5 h-3.5" /> <span className="flex-1">{s.name} · {s.object_count} nesne</span>
+                    <Layers className="w-3.5 h-3.5" /> <span className="flex-1">{s.name} · {s.object_count} not</span>
                     <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => update(s, { archived: false })}><ArchiveRestore className="w-3.5 h-3.5 mr-1" /> Geri al</Button>
                   </li>
                 ))}
@@ -131,14 +166,14 @@ export default function SpacesPage() {
         </>
       )}
 
-      {spaceId && !current && spaces.length > 0 && <Empty>Bölüm bulunamadı.</Empty>}
+      {spaceId && !current && spaces.length > 0 && <Empty>Çalışma alanı bulunamadı.</Empty>}
 
       {current && (
-        <Section title="Nesneler">
+        <Section title="Notlar">
           {objects === null ? (
             <Empty>Yükleniyor…</Empty>
           ) : objects.length === 0 ? (
-            <Empty>Bu bölümde henüz nesne yok. Nesne sayfasındaki “Bölüm” seçicisiyle taşıyabilirsin.</Empty>
+            <Empty>Bu çalışma alanında henüz not yok. Üst menüden bu çalışma alanını aktif seçerek yeni not ekleyebilirsiniz.</Empty>
           ) : (
             <ul className="divide-y divide-border/60">
               {objects.map((n) => {

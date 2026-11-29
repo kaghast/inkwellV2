@@ -7,6 +7,8 @@ import Sidebar from "@/components/Sidebar";
 import NoteCard from "@/components/NoteCard";
 import NoteComposer from "@/components/NoteComposer";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { FilterProvider, type FilterCtx } from "@/contexts/FilterContext";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useAreas } from "@/components/areas/useAreas";
 import { areaColor, areaMap, areaPath, buildAreaTree, flattenTree } from "@/lib/areas";
 import {
@@ -55,7 +57,9 @@ export default function AllNotes() {
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedLocation, setSelectedLocation] = useState<string | null>(null);
+  const { spaces } = useWorkspace();
   const [selectedNoteType, setSelectedNoteType] = useState<string | null>(null);
+  const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
   // Area filter lives in the URL (?area=<id>) so area links elsewhere can open this page pre-filtered.
@@ -156,6 +160,7 @@ export default function AllNotes() {
         if (selectedCategory) params.category_id = selectedCategory;
         if (selectedLocation) params.location_id = selectedLocation;
         if (selectedNoteType) params.note_type_id = selectedNoteType;
+        if (selectedSpace) params.space_id = selectedSpace;
         if (selectedArea) params.area_id = selectedArea;
 
         const { data } = await api.get<NotesResponse>("/notes", { params });
@@ -190,6 +195,7 @@ export default function AllNotes() {
       selectedCategory,
       selectedLocation,
       selectedNoteType,
+      selectedSpace,
       selectedArea,
       sortOrder,
     ]
@@ -215,6 +221,7 @@ export default function AllNotes() {
     (selectedCategory ? 1 : 0) +
     (selectedLocation ? 1 : 0) +
     (selectedNoteType ? 1 : 0) +
+    (selectedSpace ? 1 : 0) +
     (selectedArea ? 1 : 0);
 
   const clearFilters = () => {
@@ -223,6 +230,7 @@ export default function AllNotes() {
     setSelectedCategory(null);
     setSelectedLocation(null);
     setSelectedNoteType(null);
+    setSelectedSpace(null);
     setSelectedArea(null);
     setSearchQuery("");
   };
@@ -238,9 +246,32 @@ export default function AllNotes() {
     }
   }
 
+  const filterCtx = useMemo<FilterCtx>(
+    () => ({
+      tryAddFilter: (type, value, e) => {
+        if (e.ctrlKey || e.metaKey) return false;
+        if (type === "tag") {
+          setSelectedTag((prev) => (prev === value ? null : value));
+          return true;
+        }
+        if (type === "person") {
+          setSelectedPerson((prev) => (prev === value ? null : value));
+          return true;
+        }
+        if (type === "location") {
+          setSelectedLocation((prev) => (prev === value ? null : value));
+          return true;
+        }
+        return false;
+      },
+    }),
+    []
+  );
+
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col antialiased">
-      <AppMenubar />
+    <FilterProvider value={filterCtx}>
+      <div className="min-h-screen bg-background text-foreground flex flex-col antialiased">
+        <AppMenubar />
 
       <div className="pt-14 lg:pl-16 flex-1 flex flex-col min-w-0">
         <div className="flex-1 flex w-full max-w-(--breakpoint-2xl) mx-auto">
@@ -360,6 +391,26 @@ export default function AllNotes() {
                 <SlidersHorizontal className="w-3 h-3" /> Filtreler:
               </span>
 
+              {/* Workspace (Çalışma Alanı) Filter */}
+              {spaces.filter((s) => !s.archived).length > 1 && (
+                <select
+                  value={selectedSpace || ""}
+                  onChange={(e) => setSelectedSpace(e.target.value || null)}
+                  className="h-7 px-2 text-[11px] rounded-md border border-border bg-secondary/60 text-foreground cursor-pointer shrink-0 font-medium"
+                  data-testid="all-notes-space-filter"
+                  aria-label="Çalışma alanı"
+                >
+                  <option value="">Tüm Çalışma Alanları</option>
+                  {spaces
+                    .filter((s) => !s.archived)
+                    .map((s) => (
+                      <option key={s.space_id} value={s.space_id}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              )}
+
               {/* Note Types Filter */}
               {noteTypes.length > 0 && (
                 <select
@@ -414,6 +465,33 @@ export default function AllNotes() {
                     </option>
                   ))}
                 </select>
+              )}
+
+              {/* Active Tag / Person Chips */}
+              {selectedTag && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTag(null)}
+                  className="h-7 px-2.5 text-[11px] font-mono rounded-md border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 inline-flex items-center gap-1 shrink-0 cursor-pointer hover:bg-sky-500/20"
+                  title="Etiket filtresini kaldır"
+                  data-testid="all-notes-active-tag-chip"
+                >
+                  <span>#{selectedTag}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+
+              {selectedPerson && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPerson(null)}
+                  className="h-7 px-2.5 text-[11px] font-mono rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1 shrink-0 cursor-pointer hover:bg-emerald-500/20"
+                  title="Kişi filtresini kaldır"
+                  data-testid="all-notes-active-person-chip"
+                >
+                  <span>@{selectedPerson}</span>
+                  <X className="w-3 h-3" />
+                </button>
               )}
 
               {/* Clear All Filters */}
@@ -496,7 +574,11 @@ export default function AllNotes() {
                   categories={categories}
                   noteTypeMap={noteTypeMap}
                   noteTypes={noteTypes}
-                  onChanged={() => fetchNotes(0, false)}
+                  highlight={debouncedQuery}
+                  onChanged={() => {
+                    fetchNotes(0, false);
+                    fetchAux();
+                  }}
                   onDelete={deleteNote}
                 />
               ))}
@@ -535,5 +617,6 @@ export default function AllNotes() {
       </div>
       </div>
     </div>
+    </FilterProvider>
   );
 }

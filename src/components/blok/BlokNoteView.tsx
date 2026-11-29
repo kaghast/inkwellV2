@@ -47,9 +47,10 @@ import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import OutlineViewer from "@/components/outline/OutlineViewer";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
 import type { TimeSlotData } from "@/lib/timeslot";
+import { TAG_WITH_VALUE_RE } from "@/lib/tagValues";
 
-const TAG_RE = /(?<!\S)#([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?!\S)/gu;
-const MEN_RE = /(?<!\S)@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?!\S)/gu;
+const TAG_RE = TAG_WITH_VALUE_RE;
+const MEN_RE = /(?<!\S)@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]+)(?=$|[\s.,;:!?\]})"'])/gu;
 const WIKI_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/gu;
 const SIGNIFIER_RE = /^\s*[!?](?=\s)\s*/;
 const BOX_PREFIX_RE = /^\s*\[[ xX<>oO-]\]\s*/;
@@ -82,17 +83,22 @@ function WikiLinkChip({ target, label }: { target: string; label?: string }) {
   );
 }
 
-function TagLinkChip({ name }: { name: string }) {
+function TagLinkChip({ name, value }: { name: string; value?: string | null }) {
   const { tryAddFilter } = useFilter();
+  const cleanName = name.toLowerCase();
+  const trimmedVal = value !== undefined && value !== null ? value.trim() : "";
   return (
     <Link
-      to={`/tag/${encodeURIComponent(name)}`}
+      to={`/tag/${encodeURIComponent(cleanName)}`}
       className="inline-tag"
       onClick={(e) => {
-        if (tryAddFilter("tag", name, e)) e.preventDefault();
+        if (tryAddFilter("tag", cleanName, e)) e.preventDefault();
       }}
     >
-      #{name}
+      <span>#{name}</span>
+      {trimmedVal && (
+        <span className="ml-0.5 font-mono text-[0.85em] opacity-80">({trimmedVal})</span>
+      )}
     </Link>
   );
 }
@@ -153,7 +159,12 @@ function BlockTokensBar({
             </span>
           )}
           {tok.type === "tag" ? (
-            <TagLinkChip name={tok.label || tok.text.replace(/^#/, "")} />
+            (() => {
+              const m = tok.text.match(/^#([^\s(]+)(?:\(([^()]+)\))?/);
+              const tagName = (m?.[1] || tok.label || tok.text.replace(/^#/, "")).trim();
+              const tagVal = m?.[2]?.trim() || null;
+              return <TagLinkChip name={tagName} value={tagVal} />;
+            })()
           ) : tok.type === "person" ? (
             <MentionLinkChip name={tok.label || tok.text.replace(/^@/, "")} />
           ) : tok.type === "location" ? (
@@ -181,7 +192,7 @@ function BlockTokensBar({
   );
 }
 
-/** Transform plain text into React nodes with #tag, @mention, [[wikilink]], and search highlighting. */
+/** Transform plain text into React nodes with #tag, #tag(val), @mention, [[wikilink]], and search highlighting. */
 function renderDecoratedText(text: string, highlight?: string, keyPrefix = "t"): ReactNode[] {
   if (!text) return [];
   const combined = new RegExp(
@@ -205,9 +216,10 @@ function renderDecoratedText(text: string, highlight?: string, keyPrefix = "t"):
     if (m[1]) {
       out.push(<WikiLinkChip key={`${keyPrefix}-w-${idx++}`} target={m[2]} label={m[3]} />);
     } else if (m[4]) {
-      out.push(<TagLinkChip key={`${keyPrefix}-t-${idx++}`} name={m[5]} />);
-    } else if (m[6]) {
-      out.push(<MentionLinkChip key={`${keyPrefix}-m-${idx++}`} name={m[7]} />);
+      // TAG_RE has 2 capture groups: m[5] = tag name, m[6] = optional value inside (...)
+      out.push(<TagLinkChip key={`${keyPrefix}-t-${idx++}`} name={m[5]} value={m[6]} />);
+    } else if (m[7]) {
+      out.push(<MentionLinkChip key={`${keyPrefix}-m-${idx++}`} name={m[8]} />);
     }
     last = m.index + m[0].length;
   }
