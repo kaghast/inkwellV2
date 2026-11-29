@@ -65,6 +65,9 @@ import {
   Plus,
   MoreVertical,
   Scissors,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -131,6 +134,7 @@ export default function NoteDetail() {
   const [editingDateInline, setEditingDateInline] = useState(false);
   const [inlineDateVal, setInlineDateVal] = useState("");
   const [detailFullFocus, setDetailFullFocus] = useState(false);
+  const [showMobileEditMeta, setShowMobileEditMeta] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [encryptOpen, setEncryptOpen] = useState(false);
   const [splitting, setSplitting] = useState(false);
@@ -785,16 +789,33 @@ export default function NoteDetail() {
         </div>
 
         {editing ? (
-          <div className="space-y-4">
+          <div className="space-y-4 pb-20 sm:pb-0">
+            {/* Mobile Collapsible Edit Metadata Trigger */}
+            <button
+              type="button"
+              onClick={() => setShowMobileEditMeta((v) => !v)}
+              className="sm:hidden w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl bg-secondary/40 border border-border/70 text-xs text-muted-foreground"
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Not Bilgileri (Tarih, Tür, Slug)</span>
+              </span>
+              {showMobileEditMeta ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}
+            </button>
+
             {/* Note Type & Date Selectors in Edit Mode */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-md bg-secondary/50 border border-border/80 text-xs">
+            <div
+              className={`${
+                showMobileEditMeta ? "grid" : "hidden sm:grid"
+              } grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-xl bg-secondary/50 border border-border/80 text-xs`}
+            >
               {/* Note Type */}
               <div className="flex items-center gap-1.5">
                 <Boxes className="w-4 h-4 text-primary shrink-0" />
                 <select
                   value={noteTypeId}
                   onChange={(e) => setNoteTypeId(e.target.value)}
-                  className="w-full bg-background border border-border text-xs rounded px-2 py-1 text-foreground cursor-pointer font-medium"
+                  className="w-full min-h-[40px] sm:min-h-0 bg-background border border-border text-sm sm:text-xs rounded-md px-2 py-1 text-foreground cursor-pointer font-medium"
                   data-testid="edit-note-type-select"
                 >
                   <option value="type_plain">Düz Metin (Varsayılan)</option>
@@ -819,7 +840,7 @@ export default function NoteDetail() {
                   type="datetime-local"
                   value={dateTime}
                   onChange={(e) => setDateTime(e.target.value)}
-                  className="w-full bg-background border border-border text-xs rounded px-2 py-1 text-foreground font-mono cursor-pointer"
+                  className="w-full min-h-[40px] sm:min-h-0 bg-background border border-border text-sm sm:text-xs rounded-md px-2 py-1 text-foreground font-mono cursor-pointer"
                   data-testid="edit-datetime-input"
                 />
               </div>
@@ -832,17 +853,21 @@ export default function NoteDetail() {
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Başlık"
                 data-testid="edit-title-input"
-                className="font-serif text-3xl border-0 px-0 focus-visible:ring-0 shadow-none"
+                className="font-serif text-2xl sm:text-3xl border-0 px-0 focus-visible:ring-0 shadow-none"
               />
 
-              <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
+              <div
+                className={`${
+                  showMobileEditMeta ? "flex" : "hidden sm:flex"
+                } items-center gap-2 text-xs font-mono text-muted-foreground`}
+              >
                 <span className="shrink-0">Slug adresi:</span>
                 <input
                   type="text"
                   value={slug}
                   onChange={(e) => setSlug(e.target.value)}
                   placeholder="ornek-not-slug"
-                  className="flex-1 bg-secondary/60 border border-border px-2 py-0.5 rounded text-foreground text-xs font-mono"
+                  className="flex-1 min-h-[38px] sm:min-h-0 bg-secondary/60 border border-border px-2 py-0.5 rounded text-foreground text-sm sm:text-xs font-mono"
                   data-testid="edit-slug-input"
                 />
               </div>
@@ -891,8 +916,9 @@ export default function NoteDetail() {
               minHeight={340}
             />
 
-            <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-border/60">
-              <div className="flex items-center gap-2">
+            {/* Sticky Thumb-Zone Save Bar on Mobile, Inline Footer on Desktop */}
+            <div className="sticky bottom-0 z-20 -mx-5 px-5 sm:static sm:mx-0 sm:px-0 py-2.5 sm:py-0 sm:pt-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] bg-background/95 backdrop-blur-md sm:bg-transparent sm:backdrop-blur-none flex items-center justify-between flex-wrap gap-2 border-t border-border/70">
+              <div className="hidden sm:flex items-center gap-2">
                 <Button
                   variant="outline"
                   size="sm"
@@ -921,9 +947,19 @@ export default function NoteDetail() {
                   </select>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPicker(true)}
+                  className="sm:hidden min-h-[44px] min-w-[44px] px-2.5 rounded-lg shrink-0"
+                  title={loc ? loc.name : "Konum ekle"}
+                >
+                  <MapPin className="w-4 h-4" strokeWidth={1.5} />
+                </Button>
                 <Button
                   variant="ghost"
+                  className="min-h-[44px] sm:min-h-0 flex-1 sm:flex-none rounded-lg sm:rounded-sm"
                   onClick={() => {
                     setEditing(false);
                     setTitle(note.title);
@@ -940,7 +976,7 @@ export default function NoteDetail() {
                   onClick={() => save(false)}
                   disabled={busy}
                   data-testid="save-edit-btn"
-                  className="bg-foreground text-background hover:bg-foreground/90 rounded-sm cursor-pointer"
+                  className="min-h-[44px] sm:min-h-0 flex-1 sm:flex-none bg-foreground text-background hover:bg-foreground/90 rounded-lg sm:rounded-sm cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5 mr-1.5" /> {busy ? "Kaydediliyor..." : "Kaydet"}
                 </Button>
@@ -1024,16 +1060,18 @@ export default function NoteDetail() {
                 {!note.archived && (
                   <>
                     <Button
-                      size="icon"
-                      variant="ghost"
+                      size="sm"
+                      variant="outline"
                       onClick={() => {
                         setContent(extractCommentsFromContent(note.content).mainContent);
                         setEditing(true);
                       }}
                       title="Düzenle"
                       data-testid="edit-note-btn"
+                      className="min-h-[40px] sm:min-h-0 sm:h-9 px-3 sm:px-2.5 rounded-lg cursor-pointer"
                     >
-                      <Pencil className="w-4 h-4" strokeWidth={1.25} />
+                      <Pencil className="w-4 h-4 sm:mr-0 mr-1.5" strokeWidth={1.5} />
+                      <span className="sm:hidden text-xs font-medium">Düzenle</span>
                     </Button>
                     <AlertDialog>
                       <AlertDialogTrigger asChild>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MapPin, Plus, X, Layers, Boxes } from "lucide-react";
+import { MapPin, Plus, X, Boxes, SlidersHorizontal, ChevronDown, ChevronUp } from "lucide-react";
 import MarkdownEditor from "@/components/MarkdownEditor";
 import LocationPicker from "@/components/LocationPicker";
 import { CustomFieldsForm } from "@/components/CustomFieldsRenderer";
@@ -47,6 +47,7 @@ export default function NoteComposer({
   const [period, setPeriod] = useState<NotePeriod>("day");
   const [driveFiles, setDriveFiles] = useState<DriveFileRef[]>([]);
   const [locationDialog, setLocationDialog] = useState(false);
+  const [showMobileOptions, setShowMobileOptions] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -215,10 +216,10 @@ export default function NoteComposer({
       <button
         onClick={() => setOpen(true)}
         data-testid="open-composer-btn"
-        className="w-full text-left border border-dashed border-border rounded-sm px-5 py-4 text-muted-foreground hover:border-foreground/40 hover:text-foreground transition-colors flex items-center gap-2"
+        className="w-full min-h-[52px] text-left border border-dashed border-border rounded-xl sm:rounded-sm px-4 sm:px-5 py-3.5 sm:py-4 text-muted-foreground hover:border-foreground/40 hover:text-foreground transition-colors flex items-center gap-2.5 cursor-pointer"
       >
-        <Plus className="w-4 h-4" strokeWidth={1.25} />
-        <span className="font-serif text-lg tracking-tight">Bugüne bir şeyler yaz...</span>
+        <Plus className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+        <span className="font-serif text-base sm:text-lg tracking-tight">Bugüne bir şeyler yaz...</span>
       </button>
     );
   }
@@ -228,18 +229,43 @@ export default function NoteComposer({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`border rounded-sm p-5 bg-card space-y-3 transition-all ${
+      className={`border rounded-xl sm:rounded-sm p-3.5 sm:p-5 bg-card space-y-3 transition-all ${
         isDragOver
           ? "border-primary ring-2 ring-primary/40 bg-primary/5 shadow-md"
           : "border-border"
       }`}
       data-testid="note-composer"
     >
+      {/* Mobile Compact Options Toggle */}
+      <div className="flex sm:hidden items-center justify-between gap-2 pb-1 border-b border-border/40">
+        <button
+          type="button"
+          onClick={() => setShowMobileOptions((v) => !v)}
+          className="min-h-[38px] inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>Tarih & Seçenekler</span>
+          {showMobileOptions ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={reset}
+          className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
+          aria-label="Kapat"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
       {/* Note Type & DateTime Top Selectors */}
-      <div className="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-border/40">
+      <div
+        className={`${
+          showMobileOptions ? "flex" : "hidden sm:flex"
+        } items-center justify-between flex-wrap gap-2 pb-1 border-b border-border/40`}
+      >
         <div className="flex items-center gap-2 flex-wrap">
           {/* Note Type Selector */}
-          <div className="flex items-center gap-1 bg-secondary/80 border border-border text-xs rounded-sm px-2 py-1">
+          <div className="flex items-center gap-1 bg-secondary/80 border border-border text-xs rounded-md px-2 py-1.5 sm:py-1">
             <Boxes className="w-3.5 h-3.5 text-primary shrink-0" />
             <select
               value={noteTypeId}
@@ -247,7 +273,7 @@ export default function NoteComposer({
                 const newTypeId = e.target.value;
                 setNoteTypeId(newTypeId);
               }}
-              className="bg-transparent text-foreground text-xs outline-none cursor-pointer font-medium"
+              className="bg-transparent text-foreground text-sm sm:text-xs outline-none cursor-pointer font-medium"
               data-testid="composer-note-type-select"
             >
               <option value="type_plain">Düz Metin (Varsayılan)</option>
@@ -276,7 +302,7 @@ export default function NoteComposer({
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         placeholder="Başlık (opsiyonel)"
-        className="font-serif text-xl border-0 px-0 focus-visible:ring-0 shadow-none"
+        className="font-serif text-lg sm:text-xl border-0 px-0 focus-visible:ring-0 shadow-none"
         data-testid="composer-title-input"
       />
 
@@ -345,8 +371,14 @@ export default function NoteComposer({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={reset} data-testid="composer-cancel-btn">
+        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={reset}
+            data-testid="composer-cancel-btn"
+            className="min-h-[42px] sm:min-h-0 flex-1 sm:flex-none rounded-lg sm:rounded-sm"
+          >
             İptal
           </Button>
           <Button
@@ -354,7 +386,7 @@ export default function NoteComposer({
             onClick={save}
             disabled={busy}
             data-testid="composer-save-btn"
-            className="bg-foreground text-background hover:bg-foreground/90 rounded-sm cursor-pointer"
+            className="min-h-[42px] sm:min-h-0 flex-1 sm:flex-none bg-foreground text-background hover:bg-foreground/90 rounded-lg sm:rounded-sm cursor-pointer"
           >
             {busy ? "Kaydediliyor..." : "Kaydet"}
           </Button>

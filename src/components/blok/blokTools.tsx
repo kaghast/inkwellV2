@@ -290,7 +290,7 @@ export const InkwellDrawingBlock = createReactBlock<RawEmbedData>({
   toolbox: {
     title: "Çizim",
     icon: <PenTool className="w-4 h-4" />,
-    searchTerms: ["drawing", "çizim", "eskiz", "canvas", "şema", "sketch", "whiteboard"],
+    searchTerms: ["drawing", "çizim", "eskiz", "canvas", "şema", "sketch", "whiteboard", "kalem", "pencil"],
   },
   propSchema: {
     raw: { default: DEFAULT_DRAWING_RAW },
@@ -305,42 +305,70 @@ export const InkwellDrawingBlock = createReactBlock<RawEmbedData>({
       }
     })();
     const [editing, setEditing] = useState(!readOnly && isFreshEmpty);
+    const [fullScreen, setFullScreen] = useState(false);
     const fenced = "```drawing\n" + (data.raw || "{}") + "\n```";
+    const responsiveHeight =
+      typeof window !== "undefined" && window.innerWidth < 640 ? 320 : 420;
 
     if (readOnly || !editing) {
       return (
-        <div className="my-2.5 group relative" contentEditable={false}>
-          <DrawingViewer content={fenced} onEdit={readOnly ? undefined : () => setEditing(true)} height={260} />
+        <div
+          className="my-2.5 group relative inkwell-custom-block"
+          contentEditable={false}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <DrawingViewer
+            content={fenced}
+            onEdit={readOnly ? undefined : () => setEditing(true)}
+            height={typeof window !== "undefined" && window.innerWidth < 640 ? 240 : 280}
+          />
         </div>
       );
     }
 
     return (
       <div
-        className="my-2.5 rounded-lg border border-border bg-card overflow-hidden"
+        className="my-2.5 rounded-xl border border-border bg-card overflow-hidden inkwell-custom-block"
         contentEditable={false}
         onKeyDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/70 bg-secondary/40 text-xs">
-          <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
-            <PenTool className="w-3.5 h-3.5" /> Çizim Bloğu
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-border/70 bg-secondary/40 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground truncate">
+            <PenTool className="w-3.5 h-3.5 shrink-0" />
+            <span>Çizim</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setEditing(false)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md bg-foreground text-background hover:opacity-90 cursor-pointer"
-          >
-            <Check className="w-3 h-3" /> Bitti
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFullScreen(true)}
+              className="min-h-[36px] sm:min-h-[28px] inline-flex items-center gap-1 px-2.5 text-xs rounded-md border border-border bg-background text-foreground hover:bg-secondary cursor-pointer whitespace-nowrap"
+            >
+              Tam Ekran
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFullScreen(false);
+                setEditing(false);
+              }}
+              className="min-h-[36px] sm:min-h-[28px] inline-flex items-center gap-1 px-3 text-xs rounded-md bg-foreground text-background hover:opacity-90 cursor-pointer whitespace-nowrap"
+            >
+              <Check className="w-3.5 h-3.5" /> Bitti
+            </button>
+          </div>
         </div>
-        <div className="p-2">
+        <div className="p-1.5 sm:p-2">
           <DrawingEditor
             initialContent={fenced}
             onChange={(nextMd) => {
               const cleaned = nextMd.replace(/^```drawing\s*\n?/i, "").replace(/\n?```\s*$/, "");
               commit({ raw: cleaned });
             }}
-            height={420}
+            height={responsiveHeight}
+            isFullFocus={fullScreen}
+            onToggleFullFocus={() => setFullScreen((f) => !f)}
           />
         </div>
       </div>

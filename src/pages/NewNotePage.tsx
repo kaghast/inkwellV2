@@ -24,6 +24,9 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Note, LocationItem, NoteType, Category, DriveFileRef } from "@/types";
@@ -55,6 +58,7 @@ export default function NewNotePage() {
   const [driveFiles, setDriveFiles] = useState<DriveFileRef[]>([]);
   const [saving, setSaving] = useState(false);
   const [fullFocus, setFullFocus] = useState(false);
+  const [showMobileMeta, setShowMobileMeta] = useState(false);
   const [encryptOpen, setEncryptOpen] = useState(false);
   const [isEncrypted, setIsEncrypted] = useState(false);
   const [passwordHash, setPasswordHash] = useState<string | null>(null);
@@ -237,49 +241,49 @@ export default function NewNotePage() {
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`min-w-0 w-full mx-auto p-4 sm:p-6 lg:p-10 transition-all ${
-            fullFocus ? "fixed inset-0 z-50 bg-background overflow-y-auto p-6 lg:p-12" : "max-w-4xl"
+          className={`min-w-0 w-full mx-auto px-4 pt-3 pb-24 sm:p-6 lg:p-10 transition-all ${
+            fullFocus
+              ? "fixed inset-0 z-50 bg-background overflow-y-auto p-4 sm:p-6 lg:p-12 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
+              : "max-w-4xl"
           } ${isDragOver ? "ring-2 ring-primary/40 border border-primary bg-primary/5 shadow-lg rounded-2xl" : ""}`}
         >
-          {/* Top Bar / Navigation Header */}
-          <div className="flex items-center justify-between pb-4 mb-6 border-b border-border/80 flex-wrap gap-3">
-            <div className="flex items-center gap-3">
+          {/* Sticky Mobile / Standard Desktop Top Bar */}
+          <div className="sticky top-14 lg:static z-20 -mx-4 px-4 sm:mx-0 sm:px-0 py-2.5 sm:py-0 sm:pb-4 mb-4 sm:mb-6 border-b border-border/80 bg-background/95 backdrop-blur-md lg:bg-transparent lg:backdrop-blur-none flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => navigate(-1)}
-                className="rounded-lg h-9 px-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                className="rounded-lg min-h-[40px] sm:min-h-0 sm:h-9 px-2.5 sm:px-2 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
                 data-testid="new-note-back-btn"
               >
-                <ArrowLeft className="w-4 h-4 mr-1" />
-                <span className="text-xs">Geri</span>
+                <ArrowLeft className="w-4 h-4 sm:mr-1" />
+                <span className="text-xs hidden sm:inline">Geri</span>
               </Button>
 
               <div className="h-4 w-px bg-border hidden sm:block" />
 
-              <span className="font-serif font-bold text-lg sm:text-xl text-foreground flex items-center gap-2">
-                <span>Yeni Not Ekle</span>
-                <span className="text-[11px] font-mono font-normal px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                  Taslak
-                </span>
+              <span className="font-serif font-bold text-base sm:text-xl text-foreground truncate">
+                Yeni Not
               </span>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {/* Encrypt Button */}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => setEncryptOpen(true)}
-                className={`h-8 text-xs rounded-lg ${
+                className={`min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 px-2.5 text-xs rounded-lg ${
                   isEncrypted
                     ? "border-amber-500/50 bg-amber-500/10 text-amber-600 font-semibold"
                     : "text-muted-foreground"
                 }`}
+                title={isEncrypted ? "Kilitli" : "Parola kilidi"}
               >
-                <Lock className="w-3.5 h-3.5 mr-1" />
-                <span>{isEncrypted ? "Kilitli" : "Parola kilidi"}</span>
+                <Lock className="w-4 h-4 sm:w-3.5 sm:h-3.5 sm:mr-1" />
+                <span className="hidden sm:inline">{isEncrypted ? "Kilitli" : "Parola kilidi"}</span>
               </Button>
 
               {/* Full Focus Button */}
@@ -288,28 +292,32 @@ export default function NewNotePage() {
                 variant="outline"
                 size="sm"
                 onClick={() => setFullFocus(!fullFocus)}
-                className="h-8 text-xs rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-8 px-2.5 text-xs rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
                 title="Tam Odaklanma Modu (Esc)"
               >
-                {fullFocus ? <Minimize2 className="w-3.5 h-3.5 mr-1" /> : <Maximize2 className="w-3.5 h-3.5 mr-1" />}
-                <span>{fullFocus ? "Normal Görünüm" : "Full Focus"}</span>
+                {fullFocus ? (
+                  <Minimize2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 sm:mr-1" />
+                ) : (
+                  <Maximize2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 sm:mr-1" />
+                )}
+                <span className="hidden sm:inline">{fullFocus ? "Normal Görünüm" : "Full Focus"}</span>
               </Button>
 
               {/* Save Button */}
               <Button
                 onClick={() => handleSave(false)}
                 disabled={saving}
-                className="h-8 px-4 text-xs font-semibold rounded-lg bg-primary text-primary-foreground shadow-xs hover:opacity-90 transition-opacity cursor-pointer"
+                className="min-h-[40px] sm:min-h-0 sm:h-8 px-4 text-xs font-semibold rounded-lg bg-primary text-primary-foreground shadow-xs hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
                 data-testid="new-note-save-btn"
               >
                 <Save className="w-3.5 h-3.5 mr-1.5" />
-                <span>{saving ? "Kaydediliyor..." : "Notu Kaydet"}</span>
+                <span>{saving ? "Kaydediliyor..." : "Kaydet"}</span>
               </Button>
             </div>
           </div>
 
           {/* Form Fields & Editor */}
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
             {/* Title Input */}
             <div>
               <Input
@@ -323,8 +331,29 @@ export default function NewNotePage() {
               />
             </div>
 
+            {/* Mobile Collapsible Metadata Trigger (keeps editor above the fold on 375px screens) */}
+            <button
+              type="button"
+              onClick={() => setShowMobileMeta((v) => !v)}
+              className="sm:hidden w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl bg-secondary/40 border border-border/70 text-xs text-muted-foreground"
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  Ayrıntılar · {dateTime ? dateTime.slice(0, 10) : "Bugün"}
+                  {loc ? ` · ${loc.name}` : ""}
+                  {areaIds.length > 0 ? ` · ${areaIds.length} alan` : ""}
+                </span>
+              </span>
+              {showMobileMeta ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}
+            </button>
+
             {/* Note Metadata Row: Date, Category, Note Type */}
-            <div className="flex items-center flex-wrap gap-2.5 p-3 rounded-xl bg-secondary/40 border border-border/70 text-xs">
+            <div
+              className={`${
+                showMobileMeta ? "flex" : "hidden sm:flex"
+              } items-center flex-wrap gap-2.5 p-3 rounded-xl bg-secondary/40 border border-border/70 text-xs`}
+            >
               {/* Date & Time */}
               <PeriodPicker
                 period={period}

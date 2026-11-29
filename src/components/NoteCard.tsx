@@ -402,7 +402,7 @@ export default function NoteCard({
           setEditing(true);
         }
       }}
-      className={`relative group rounded-xl border transition-all duration-200 p-5 cursor-default ${
+      className={`relative group rounded-xl border transition-all duration-200 p-3.5 sm:p-5 cursor-default ${
         isDragOver
           ? "border-primary ring-2 ring-primary/40 bg-primary/5 scale-[1.01] shadow-md"
           : isArchived
@@ -572,15 +572,15 @@ export default function NoteCard({
               variant="ghost"
               size="icon"
               onClick={handleTogglePin}
-              className={`h-7 w-7 rounded-md cursor-pointer ${
+              className={`h-9 w-9 sm:h-7 sm:w-7 rounded-lg sm:rounded-md cursor-pointer ${
                 note.pinned
                   ? "text-primary hover:text-primary/80"
-                  : "text-muted-foreground hover:text-foreground opacity-60 group-hover:opacity-100"
+                  : "text-muted-foreground hover:text-foreground opacity-80 sm:opacity-60 group-hover:opacity-100"
               }`}
               data-testid={`pin-btn-${note.note_id}`}
               title={note.pinned ? "Sabitlemeyi Kaldır" : "Panoya Sabitle"}
             >
-              <Pin className={`w-3.5 h-3.5 ${note.pinned ? "fill-primary" : ""}`} strokeWidth={1.5} />
+              <Pin className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${note.pinned ? "fill-primary" : ""}`} strokeWidth={1.5} />
             </Button>
           )}
 
@@ -589,10 +589,10 @@ export default function NoteCard({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 rounded-md text-muted-foreground hover:text-foreground opacity-60 group-hover:opacity-100 cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg sm:rounded-md text-muted-foreground hover:text-foreground opacity-80 sm:opacity-60 group-hover:opacity-100 cursor-pointer"
                 data-testid={`note-menu-btn-${note.note_id}`}
               >
-                <MoreVertical className="w-3.5 h-3.5" />
+                <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44 bg-popover border-border p-1 shadow-lg">
@@ -820,10 +820,11 @@ export default function NoteCard({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 ml-auto">
+                <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
                   <Button
                     variant="ghost"
                     size="sm"
+                    className="min-h-[42px] sm:min-h-0 flex-1 sm:flex-none rounded-lg sm:rounded-md"
                     onClick={() => {
                       setEditing(false);
                       setTitle(note.title);
@@ -836,7 +837,12 @@ export default function NoteCard({
                   >
                     İptal
                   </Button>
-                  <Button size="sm" onClick={handleSaveEdit} disabled={saving}>
+                  <Button
+                    size="sm"
+                    onClick={handleSaveEdit}
+                    disabled={saving}
+                    className="min-h-[42px] sm:min-h-0 flex-1 sm:flex-none rounded-lg sm:rounded-md"
+                  >
                     {saving ? "Kaydediliyor..." : "Kaydet"}
                   </Button>
                 </div>
