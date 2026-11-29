@@ -13,7 +13,7 @@ import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import TimeSlotCard from "@/components/TimeSlotCard";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
 import BlokNoteView from "@/components/blok/BlokNoteView";
-import { parseBlokContent } from "@/lib/blokContent";
+import { convertLegacyModeContentToBlokDoc, parseBlokContent } from "@/lib/blokContent";
 import {
   Dialog,
   DialogContent,
@@ -627,6 +627,10 @@ interface Props {
   onTaskToggle?: (index: number, next: boolean | TaskState) => void | Promise<void>;
   /** Turns an open task into a Kanban card (shown in the task menu when given). */
   onTaskToCard?: (index: number) => void | Promise<void>;
+  /** Optional callback to persist interactive block updates (e.g. Outline block checkboxes). */
+  onUpdateBlock?: (blockId: string, nextData: Record<string, any>) => void | Promise<void>;
+  /** Optional legacy content_mode hint for unmigrated visual notes. */
+  contentMode?: string | null;
   highlight?: string;
 }
 
@@ -662,8 +666,15 @@ function isolateLinkLines(md: string): string {
   return out.join("\n");
 }
 
-export default function MarkdownView({ content, onTaskToggle, onTaskToCard, highlight }: Props) {
-  const blokDoc = useMemo(() => parseBlokContent(content), [content]);
+export default function MarkdownView({ content, onTaskToggle, onTaskToCard, onUpdateBlock, contentMode, highlight }: Props) {
+  const blokDoc = useMemo(() => {
+    const parsed = parseBlokContent(content);
+    if (parsed) return parsed;
+    if (contentMode === "drawing" || contentMode === "mindmap" || contentMode === "outline") {
+      return convertLegacyModeContentToBlokDoc(content, contentMode);
+    }
+    return null;
+  }, [content, contentMode]);
 
   const displayContent = useMemo(() => {
     if (!content || blokDoc) return "";
@@ -716,6 +727,7 @@ export default function MarkdownView({ content, onTaskToggle, onTaskToCard, high
         doc={blokDoc}
         onTaskToggle={onTaskToggle}
         onTaskToCard={onTaskToCard}
+        onUpdateBlock={onUpdateBlock}
         highlight={highlight}
       />
     );

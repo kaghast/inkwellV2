@@ -3,9 +3,6 @@ import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import api, { formatApiError } from "@/lib/api";
 import AppMenubar from "@/components/AppMenubar";
 import MarkdownEditor from "@/components/MarkdownEditor";
-import DrawingEditor from "@/components/drawing/DrawingEditor";
-import OutlineEditor from "@/components/outline/OutlineEditor";
-import MindmapEditor from "@/components/mindmap/MindmapEditor";
 import LocationPicker from "@/components/LocationPicker";
 import AreaField from "@/components/areas/AreaField";
 import { DriveFilesField } from "@/components/drive/DriveFiles";
@@ -21,23 +18,15 @@ import { Input } from "@/components/ui/input";
 import {
   ArrowLeft,
   Save,
-  X,
-  FileText,
-  PenTool,
-  ListTree,
-  Network,
   MapPin,
   Layers,
   Boxes,
   Lock,
   Maximize2,
   Minimize2,
-  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Note, LocationItem, NoteType, Category, DriveFileRef } from "@/types";
-
-export type ContentMode = "markdown" | "drawing" | "outline" | "mindmap";
 
 export default function NewNotePage() {
   const navigate = useNavigate();
@@ -48,7 +37,6 @@ export default function NewNotePage() {
 
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-  const [contentMode, setContentMode] = useState<ContentMode>("markdown");
   const [dateTime, setDateTime] = useState(() => {
     const now = toDateTimeLocal(new Date().toISOString());
     return initialDate ? `${initialDate}T${now.slice(11, 16) || "09:00"}` : now;
@@ -108,12 +96,12 @@ export default function NewNotePage() {
     };
     window.addEventListener("keydown", handleKey, true);
     return () => window.removeEventListener("keydown", handleKey, true);
-  }, [fullFocus, title, content, dateTime, locationId, categoryId, noteTypeId, customFields, contentMode, isEncrypted, passwordHash, savedNoteId, areaIds, period, driveFiles]);
+  }, [fullFocus, title, content, dateTime, locationId, categoryId, noteTypeId, customFields, isEncrypted, passwordHash, savedNoteId, areaIds, period, driveFiles]);
 
   const currentType = noteTypes.find((t) => t.type_id === noteTypeId);
 
   const handleSave = async (keepAdding = false) => {
-    const hasContent = contentMode === "markdown" ? hasBlokContent(content) : Boolean(content.trim());
+    const hasContent = hasBlokContent(content);
     if (!title.trim() && !hasContent) {
       toast.error("Lütfen bir başlık veya içerik giriniz");
       return;
@@ -121,6 +109,7 @@ export default function NewNotePage() {
 
     setSaving(true);
     try {
+      const { content_mode: _ignoredMode, ...cleanFields } = customFields;
       const payload: any = {
         title: title.trim() || "Başlıksız Not",
         content,
@@ -133,10 +122,7 @@ export default function NewNotePage() {
         location_id: locationId || null,
         category_id: categoryId || null,
         note_type_id: noteTypeId === "type_plain" ? null : noteTypeId,
-        custom_fields: {
-          ...customFields,
-          content_mode: contentMode,
-        },
+        custom_fields: cleanFields,
         is_encrypted: isEncrypted,
         password_hash: passwordHash,
         area_ids: areaIds,
@@ -419,106 +405,16 @@ export default function NewNotePage() {
               </div>
             )}
 
-            {/* 4 Content Mode Tabs */}
-            <div className="flex items-center justify-between gap-2 p-1.5 rounded-xl bg-secondary/60 border border-border/80 flex-wrap">
-              <span className="text-xs font-semibold text-foreground px-2">
-                İçerik Düzenleme Modu:
-              </span>
-
-              <div className="flex items-center gap-1 bg-background p-0.5 rounded-lg border border-border flex-wrap">
-                {/* 1. Markdown Metin */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContentMode("markdown");
-                    setCustomFields((prev) => ({ ...prev, content_mode: "markdown" }));
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                    contentMode === "markdown"
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" /> Metin
-                </button>
-
-                {/* 2. Drawing Canvas */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContentMode("drawing");
-                    setCustomFields((prev) => ({ ...prev, content_mode: "drawing" }));
-                    if (!/\`\`\`drawing/.test(content)) {
-                      setContent(
-                        '```drawing\n{\n  "version": 1,\n  "elements": [],\n  "gridMode": "dots"\n}\n```'
-                      );
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                    contentMode === "drawing"
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <PenTool className="w-3.5 h-3.5" /> Çizim
-                </button>
-
-                {/* 3. Outline */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContentMode("outline");
-                    setCustomFields((prev) => ({ ...prev, content_mode: "outline" }));
-                    if (!content.trim() || /\`\`\`drawing/.test(content)) {
-                      setContent("- [ ] İlk ana madde\n  - [ ] Alt görev veya not\n- [ ] İkinci ana madde");
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                    contentMode === "outline"
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <ListTree className="w-3.5 h-3.5" /> Outline
-                </button>
-
-                {/* 4. Mindmap */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContentMode("mindmap");
-                    setCustomFields((prev) => ({ ...prev, content_mode: "mindmap" }));
-                    if (!content.trim() || /\`\`\`drawing/.test(content)) {
-                      setContent("# " + (title || "Ana Konu") + "\n## Fikir 1\n- Alt madde 1\n- Alt madde 2\n## Fikir 2\n- Alt madde 3");
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                    contentMode === "mindmap"
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Network className="w-3.5 h-3.5" /> Zihin Haritası
-                </button>
-              </div>
-            </div>
-
-            {/* Active Content Editor */}
-            {contentMode === "drawing" ? (
-              <DrawingEditor initialContent={content} onChange={setContent} height={540} />
-            ) : contentMode === "outline" ? (
-              <OutlineEditor initialContent={content} onChange={setContent} />
-            ) : contentMode === "mindmap" ? (
-              <MindmapEditor initialContent={content} onChange={setContent} height={540} isFullFocus={fullFocus} />
-            ) : (
-              <MarkdownEditor
-                value={content}
-                onChange={setContent}
-                title={title}
-                onTitleChange={setTitle}
-                onSubmit={() => handleSave(true)}
-              />
-            )}
+            {/* Unified Notion-like Blok Editor (includes mindmap, drawing, outline, database, columns, tabs via '/') */}
+            <MarkdownEditor
+              value={content}
+              onChange={setContent}
+              title={title}
+              onTitleChange={setTitle}
+              onSubmit={() => handleSave(true)}
+              borderless
+              minHeight={360}
+            />
           </div>
         </main>
       </div>

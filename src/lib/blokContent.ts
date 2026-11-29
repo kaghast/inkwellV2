@@ -232,10 +232,24 @@ export function hasBlokContent(raw?: string | null): boolean {
   for (const b of doc.blocks) {
     const t = b.type;
     const d: any = b.data || {};
-    if (t === "divider" || t === "image" || t === "file" || t === "embed" || t === "bookmark" || t === "audio" || t === "video") {
+    if (
+      t === "divider" ||
+      t === "spacer" ||
+      t === "table_of_contents" ||
+      t === "image" ||
+      t === "file" ||
+      t === "embed" ||
+      t === "bookmark" ||
+      t === "audio" ||
+      t === "video" ||
+      t === "database" ||
+      t === "column_list" ||
+      t === "columns" ||
+      t === "tabs"
+    ) {
       return true;
     }
-    if (t === "reminder" || t === "timeslot" || t === "drawing" || t === "mindmap") {
+    if (t === "reminder" || t === "timeslot" || t === "drawing" || t === "mindmap" || t === "outline") {
       return true;
     }
     if (t === "code" && typeof d.code === "string" && d.code.trim()) return true;
@@ -305,7 +319,7 @@ interface ExtractedSpecial {
   block: OutputBlockData;
 }
 
-const SPECIAL_FENCE_RE = /```(reminder|timeslot|drawing|mindmap)[ \t]*\r?\n([\s\S]*?)```/gi;
+const SPECIAL_FENCE_RE = /```(reminder|timeslot|drawing|mindmap|outline)[ \t]*\r?\n([\s\S]*?)```/gi;
 
 function extractSpecialFences(md: string): {
   cleaned: string;
@@ -339,6 +353,12 @@ function extractSpecialFences(md: string): {
       block = {
         id: blokBlockId("drw"),
         type: "drawing",
+        data: { raw: body },
+      };
+    } else if (kind === "outline") {
+      block = {
+        id: blokBlockId("out"),
+        type: "outline",
         data: { raw: body },
       };
     } else {
@@ -463,6 +483,10 @@ function postProcessBlocks(
       }
       if (lang === "mindmap") {
         result.push({ id: b.id || blokBlockId("mm"), type: "mindmap", data: { raw: code } });
+        continue;
+      }
+      if (lang === "outline") {
+        result.push({ id: b.id || blokBlockId("out"), type: "outline", data: { raw: code } });
         continue;
       }
     }
@@ -738,18 +762,80 @@ export function markdownToBlokDataSync(raw: string): BlokDocument {
   return doc;
 }
 
+/**
+ * Convert legacy visual note modes (`drawing` | `outline` | `mindmap`) into a
+ * native Blok JSON document containing the corresponding block (preserving comments).
+ */
+export function convertLegacyModeContentToBlokDoc(
+  raw?: string | null,
+  contentMode?: string | null
+): BlokDocument {
+  const input = raw || "";
+  const existing = parseBlokContent(input);
+  if (existing) return existing;
+  if (!input.trim()) return createEmptyBlokDoc();
+
+  const { mainMarkdown, comments } = extractLegacyMarkdownComments(input);
+  const trimmed = mainMarkdown.trim();
+  const mode = (contentMode || "").toLowerCase();
+
+  let block: OutputBlockData | null = null;
+  if (mode === "drawing" || /^```drawing\s*\r?\n[\s\S]*```$/i.test(trimmed)) {
+    const cleaned = trimmed.replace(/^```drawing\s*\r?\n?/i, "").replace(/\r?\n?```\s*$/, "").trim();
+    block = {
+      id: blokBlockId("drw"),
+      type: "drawing",
+      data: { raw: cleaned || '{\n  "version": 1,\n  "elements": [],\n  "gridMode": "dots"\n}' },
+    };
+  } else if (mode === "mindmap" || /^```mindmap\s*\r?\n[\s\S]*```$/i.test(trimmed)) {
+    const cleaned = trimmed.replace(/^```mindmap\s*\r?\n?/i, "").replace(/\r?\n?```\s*$/, "").trim();
+    block = {
+      id: blokBlockId("mm"),
+      type: "mindmap",
+      data: { raw: cleaned || "# Ana Konu\n## Fikir 1\n- Alt madde" },
+    };
+  } else if (mode === "outline" || /^```outline\s*\r?\n[\s\S]*```$/i.test(trimmed)) {
+    const cleaned = trimmed.replace(/^```outline\s*\r?\n?/i, "").replace(/\r?\n?```\s*$/, "").trim();
+    block = {
+      id: blokBlockId("out"),
+      type: "outline",
+      data: { raw: cleaned || "- [ ] İlk ana madde" },
+    };
+  }
+
+  if (block) {
+    const doc: BlokDocument = {
+      time: Date.now(),
+      version: BLOK_VERSION,
+      blocks: [block],
+    };
+    if (comments.length > 0) doc.inkwellComments = comments;
+    return doc;
+  }
+
+  return markdownToBlokDataSync(input);
+}
+
 /** Ensure any non-empty note content is serialized Blok JSON (async, uses official converter). */
-export async function ensureBlokJson(raw?: string | null): Promise<string> {
+export async function ensureBlokJson(raw?: string | null, contentMode?: string | null): Promise<string> {
   if (!raw || !raw.trim()) return "";
   if (isBlokContent(raw)) return raw;
+  const mode = (contentMode || "").toLowerCase();
+  if (mode === "drawing" || mode === "mindmap" || mode === "outline") {
+    return serializeBlokContent(convertLegacyModeContentToBlokDoc(raw, mode));
+  }
   const doc = await markdownToBlokData(raw);
   return serializeBlokContent(doc);
 }
 
 /** Ensure any non-empty note content is serialized Blok JSON (sync). */
-export function ensureBlokJsonSync(raw?: string | null): string {
+export function ensureBlokJsonSync(raw?: string | null, contentMode?: string | null): string {
   if (!raw || !raw.trim()) return "";
   if (isBlokContent(raw)) return raw;
+  const mode = (contentMode || "").toLowerCase();
+  if (mode === "drawing" || mode === "mindmap" || mode === "outline") {
+    return serializeBlokContent(convertLegacyModeContentToBlokDoc(raw, mode));
+  }
   const doc = markdownToBlokDataSync(raw);
   return serializeBlokContent(doc);
 }
@@ -875,6 +961,33 @@ export function blokToPlainText(
         if (typeof d.raw === "string" && d.raw.trim()) {
           lines.push(d.raw.replace(/^#+\s*|^\s*[-*+]\s+/gm, "").trim());
         }
+        break;
+      }
+      case "outline": {
+        if (typeof d.raw === "string" && d.raw.trim()) {
+          lines.push(d.raw.replace(/^\s*[-*+]\s+(?:\[[ xX-]\]\s+)?/gm, "").trim());
+        }
+        break;
+      }
+      case "audio":
+      case "video": {
+        const label = (d.caption || d.fileName || "").trim();
+        if (label) lines.push(label);
+        break;
+      }
+      case "database": {
+        const title = richTextToPlain(d.title).trim();
+        if (title) lines.push(title);
+        break;
+      }
+      case "database-row": {
+        const title = richTextToPlain(d.title).trim();
+        if (title) lines.push(title);
+        break;
+      }
+      case "tab": {
+        const label = (d.label || d.title || "").trim();
+        if (label) lines.push(label);
         break;
       }
       default: {
@@ -1044,6 +1157,27 @@ export function blokToMarkdown(raw?: string | null): string {
       }
       case "mindmap": {
         parts.push(`\`\`\`mindmap\n${d.raw || ""}\n\`\`\``);
+        break;
+      }
+      case "outline": {
+        parts.push(`\`\`\`outline\n${d.raw || ""}\n\`\`\``);
+        break;
+      }
+      case "audio": {
+        if (d.url) {
+          parts.push(`[🔊 ${d.fileName || d.caption || "Ses"}](${d.url})`);
+        }
+        break;
+      }
+      case "video": {
+        if (d.url) {
+          parts.push(`[🎬 ${d.fileName || d.caption || "Video"}](${d.url})`);
+        }
+        break;
+      }
+      case "database": {
+        const title = richTextToPlain(d.title).trim() || "Veritabanı";
+        parts.push(`### ${title}`);
         break;
       }
       default: {

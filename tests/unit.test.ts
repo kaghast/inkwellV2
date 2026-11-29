@@ -20,6 +20,8 @@ import {
   blokToPlainText,
   blokToMarkdown,
   appendTextToBlokContent,
+  convertLegacyModeContentToBlokDoc,
+  hasBlokContent,
 } from "../src/lib/blokContent";
 import { extractCommentsFromContent, embedCommentsIntoContent } from "../src/lib/comments";
 import { splitIntoUnits, joinUnits } from "../src/lib/noteSplitMerge";
@@ -978,6 +980,51 @@ describe("Blok JSON editor content & Markdown migration", () => {
     assert.equal(isBlokContent(right), true);
     assert.ok(blokToPlainText(left).includes("Günlük Plan"));
     assert.ok(blokToPlainText(right).includes("Tamam"));
+  });
+
+  test("legacy drawing, mindmap, and outline modes convert into native Blok blocks", () => {
+    const drawingDoc = convertLegacyModeContentToBlokDoc(
+      '```drawing\n{"version":1,"elements":[{"id":"1","type":"rect"}],"gridMode":"dots"}\n```',
+      "drawing"
+    );
+    assert.equal(drawingDoc.blocks.length, 1);
+    assert.equal(drawingDoc.blocks[0].type, "drawing");
+    const drawingJson = serializeBlokContent(drawingDoc);
+    assert.equal(hasBlokContent(drawingJson), true);
+
+    const mindmapDoc = convertLegacyModeContentToBlokDoc(
+      "# Ana Konu\n## Fikir 1\n- Alt madde",
+      "mindmap"
+    );
+    assert.equal(mindmapDoc.blocks.length, 1);
+    assert.equal(mindmapDoc.blocks[0].type, "mindmap");
+    const mindmapJson = serializeBlokContent(mindmapDoc);
+    assert.equal(hasBlokContent(mindmapJson), true);
+    assert.match(blokToPlainText(mindmapJson), /Ana Konu/);
+
+    const outlineDoc = convertLegacyModeContentToBlokDoc(
+      "- [ ] İlk madde\n  - [x] Alt görev",
+      "outline"
+    );
+    assert.equal(outlineDoc.blocks.length, 1);
+    assert.equal(outlineDoc.blocks[0].type, "outline");
+    const outlineJson = serializeBlokContent(outlineDoc);
+    assert.equal(hasBlokContent(outlineJson), true);
+    assert.match(blokToPlainText(outlineJson), /İlk madde/);
+    assert.match(blokToMarkdown(outlineJson), /```outline/);
+
+    // Multi-block note mixing text + outline + mindmap can be split cleanly
+    const mixedJson = serializeBlokContent({
+      blocks: [
+        { id: "p1", type: "paragraph", data: { text: "Giriş" } },
+        ...outlineDoc.blocks,
+        ...mindmapDoc.blocks,
+      ],
+    });
+    const mixedUnits = splitIntoUnits(mixedJson);
+    assert.equal(mixedUnits.length, 3);
+    assert.equal(mixedUnits[1].preview, "Outline bloğu");
+    assert.equal(mixedUnits[2].preview, "Zihin Haritası bloğu");
   });
 });
 

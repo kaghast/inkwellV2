@@ -10,11 +10,14 @@ import {
   ChevronRight,
   Circle,
   Copy,
+  Database as DatabaseIcon,
   Download,
   ExternalLink,
   FileText,
+  List as ListIcon,
   Loader2,
   MoreHorizontal,
+  Volume2,
   X,
 } from "lucide-react";
 import {
@@ -32,6 +35,7 @@ import { isGmap, isYoutube, extractYoutubeId } from "@/lib/blocks";
 import TimeSlotCard from "@/components/TimeSlotCard";
 import DrawingViewer from "@/components/drawing/DrawingViewer";
 import MindmapViewer from "@/components/mindmap/MindmapViewer";
+import OutlineViewer from "@/components/outline/OutlineViewer";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
 import type { TimeSlotData } from "@/lib/timeslot";
 
@@ -409,14 +413,157 @@ function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function TabsBlockView({
+  tabBlocks,
+  childrenByParent,
+  renderChild,
+}: {
+  tabBlocks: OutputBlockData[];
+  childrenByParent: Map<string, OutputBlockData[]>;
+  renderChild: (b: OutputBlockData, idx: number) => ReactNode;
+}) {
+  const [activeIdx, setActiveIdx] = useState(0);
+  if (tabBlocks.length === 0) return null;
+  const safeIdx = Math.min(activeIdx, tabBlocks.length - 1);
+  const currentTab = tabBlocks[safeIdx];
+  const currentKids = currentTab?.id ? childrenByParent.get(currentTab.id) || [] : [];
+
+  return (
+    <div className="my-3 rounded-lg border border-border bg-card/40 overflow-hidden not-prose">
+      <div className="flex items-center gap-1 px-2 pt-2 border-b border-border/70 bg-secondary/35 overflow-x-auto no-scrollbar">
+        {tabBlocks.map((tab, i) => {
+          const td: any = tab.data || {};
+          const label = String(td.label || td.title || `Sekme ${i + 1}`);
+          const active = i === safeIdx;
+          return (
+            <button
+              key={tab.id || i}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveIdx(i);
+              }}
+              className={`px-3 py-1.5 text-xs font-medium rounded-t-md border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                active
+                  ? "border-foreground text-foreground bg-background/70"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="p-3 space-y-1 prose-paper">
+        {currentKids.length > 0 ? (
+          currentKids.map((child, idx) => renderChild(child, idx))
+        ) : (
+          <p className="text-xs text-muted-foreground">Boş sekme</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DatabaseBlockView({
+  block,
+  rowBlocks,
+}: {
+  block: OutputBlockData;
+  rowBlocks: OutputBlockData[];
+}) {
+  const d: any = block.data || {};
+  const title = richTextToPlain(d.title).trim() || "Veritabanı";
+  const schema: any[] = Array.isArray(d.schema) ? d.schema : [];
+  const visibleProps = schema.filter((p) => p && p.id).slice(0, 6);
+
+  const formatPropVal = (prop: any, rowData: any): string => {
+    if (prop.type === "title") {
+      return richTextToPlain(rowData?.title).trim() || "—";
+    }
+    const val = rowData?.properties?.[prop.id];
+    if (val === null || val === undefined || val === "") return "—";
+    if (typeof val === "boolean") return val ? "✓" : "—";
+    if (Array.isArray(val)) {
+      const options: any[] = prop?.config?.options || [];
+      return val
+        .map((v) => options.find((o) => o.id === v)?.label || String(v))
+        .join(", ");
+    }
+    if (typeof val === "string" && prop?.config?.options) {
+      const opt = prop.config.options.find((o: any) => o.id === val);
+      if (opt?.label) return opt.label;
+    }
+    if (typeof val === "object") {
+      return richTextToPlain(val) || JSON.stringify(val);
+    }
+    return String(val);
+  };
+
+  return (
+    <div className="my-3 rounded-lg border border-border bg-card/50 overflow-hidden not-prose">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border/70 bg-secondary/40">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <DatabaseIcon className="w-3.5 h-3.5 text-muted-foreground" />
+          {title}
+        </span>
+        <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+          {rowBlocks.length} kayıt
+        </span>
+      </div>
+      {rowBlocks.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            {visibleProps.length > 0 && (
+              <thead>
+                <tr className="border-b border-border/60 bg-secondary/20">
+                  {visibleProps.map((prop) => (
+                    <th
+                      key={prop.id}
+                      className="px-3 py-1.5 text-left font-medium text-muted-foreground whitespace-nowrap"
+                    >
+                      {prop.name || prop.type}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+            )}
+            <tbody>
+              {rowBlocks.map((row, ri) => (
+                <tr key={row.id || ri} className="border-b last:border-b-0 border-border/40">
+                  {visibleProps.length > 0 ? (
+                    visibleProps.map((prop) => (
+                      <td key={prop.id} className="px-3 py-1.5 text-foreground align-top">
+                        {formatPropVal(prop, row.data)}
+                      </td>
+                    ))
+                  ) : (
+                    <td className="px-3 py-1.5 text-foreground">
+                      {richTextToPlain((row.data as any)?.title) || `Kayıt ${ri + 1}`}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="px-3 py-3 text-xs text-muted-foreground">Henüz kayıt eklenmedi</div>
+      )}
+    </div>
+  );
+}
+
 export interface BlokNoteViewProps {
   doc: BlokDocument;
   onTaskToggle?: (taskIndex: number, next: boolean | TaskState) => void | Promise<void>;
   onTaskToCard?: (taskIndex: number) => void | Promise<void>;
+  /** Optional callback to update an interactive block's data (e.g. Outline checkboxes) in read mode. */
+  onUpdateBlock?: (blockId: string, nextData: Record<string, any>) => void | Promise<void>;
   highlight?: string;
 }
 
-export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, highlight }: BlokNoteViewProps) {
+export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, onUpdateBlock, highlight }: BlokNoteViewProps) {
   const [pendingIdx, setPendingIdx] = useState<number | null>(null);
 
   const byId = useMemo(() => {
@@ -501,7 +648,11 @@ export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, highligh
         const level = Math.min(Math.max(Number(d.level) || 2, 1), 6);
         const Tag = `h${level}` as keyof JSX.IntrinsicElements;
         return (
-          <Tag key={key} className="break-words [overflow-wrap:anywhere]">
+          <Tag
+            key={key}
+            id={block.id ? `blok-h-${block.id}` : undefined}
+            className="break-words [overflow-wrap:anywhere]"
+          >
             {renderRichText(d.text, { highlight })}
           </Tag>
         );
@@ -868,13 +1019,18 @@ export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, highligh
         );
       }
 
+      case "column_list":
       case "columns": {
         const kids = block.id ? childrenByParent.get(block.id) || [] : [];
         return (
           <div
             key={key}
-            className="my-3 grid gap-3"
-            style={{ gridTemplateColumns: `repeat(${Math.max(1, kids.length)}, minmax(0, 1fr))` }}
+            className="my-3 grid gap-4 grid-cols-1 md:grid-cols-2"
+            style={
+              kids.length > 2
+                ? { gridTemplateColumns: `repeat(${kids.length}, minmax(0, 1fr))` }
+                : undefined
+            }
           >
             {kids.map((col, ci) => {
               const colKids = col.id ? childrenByParent.get(col.id) || [] : [];
@@ -885,6 +1041,109 @@ export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, highligh
               );
             })}
           </div>
+        );
+      }
+
+      case "tabs": {
+        const tabBlocks = block.id ? childrenByParent.get(block.id) || [] : [];
+        return (
+          <TabsBlockView
+            key={key}
+            tabBlocks={tabBlocks}
+            childrenByParent={childrenByParent}
+            renderChild={renderBlock}
+          />
+        );
+      }
+
+      case "database": {
+        const rows = block.id
+          ? (childrenByParent.get(block.id) || []).filter((c) => c.type === "database-row")
+          : [];
+        return <DatabaseBlockView key={key} block={block} rowBlocks={rows} />;
+      }
+
+      case "spacer": {
+        const h = Math.max(8, Math.min(Number(d.height) || 24, 600));
+        return <div key={key} style={{ height: `${h}px` }} aria-hidden="true" />;
+      }
+
+      case "table_of_contents": {
+        const headings = doc.blocks.filter((b) => b.type === "header");
+        if (headings.length === 0) return null;
+        return (
+          <nav
+            key={key}
+            aria-label="İçindekiler"
+            className="my-3 rounded-lg border border-border/70 bg-secondary/35 px-3.5 py-2.5 not-prose"
+          >
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground mb-1.5">
+              <ListIcon className="w-3.5 h-3.5" />
+              <span>İçindekiler</span>
+            </div>
+            <ul className="space-y-1">
+              {headings.map((h, hi) => {
+                const hd: any = h.data || {};
+                const lvl = Math.min(Math.max(Number(hd.level) || 2, 1), 4);
+                const text = richTextToPlain(hd.text).trim();
+                if (!text) return null;
+                return (
+                  <li key={h.id || hi} style={{ paddingLeft: `${(lvl - 1) * 0.75}rem` }}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (h.id) {
+                          document.getElementById(`blok-h-${h.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }
+                      }}
+                      className="text-xs text-muted-foreground hover:text-foreground transition-colors text-left cursor-pointer"
+                    >
+                      {text}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        );
+      }
+
+      case "audio": {
+        const url = String(d.url || "");
+        if (!isSafeHref(url)) return null;
+        return (
+          <div
+            key={key}
+            className="my-2.5 rounded-lg border border-border bg-secondary/35 p-3 space-y-2 not-prose"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Volume2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate font-medium text-foreground">
+                {d.caption || d.fileName || "Ses Kaydı"}
+              </span>
+            </div>
+            <audio src={url} controls className="w-full h-9" />
+          </div>
+        );
+      }
+
+      case "video": {
+        const url = String(d.url || "");
+        if (!isSafeHref(url)) return null;
+        return (
+          <figure key={key} className="my-3 not-prose" onClick={(e) => e.stopPropagation()}>
+            <video
+              src={url}
+              controls={!d.hideControls}
+              loop={Boolean(d.loop)}
+              muted={Boolean(d.autoplay)}
+              autoPlay={Boolean(d.autoplay)}
+              className="w-full max-h-[480px] rounded-lg border border-border bg-black/5"
+            />
+            {d.caption && <figcaption className="text-xs text-muted-foreground mt-1.5">{String(d.caption)}</figcaption>}
+          </figure>
         );
       }
 
@@ -907,13 +1166,13 @@ export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, highligh
         return (
           <div
             key={key}
-            className="my-2 flex items-start gap-2.5 px-3 py-2 rounded-md border border-amber-500/35 bg-amber-500/10 not-prose"
+            className="my-2 flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg border border-border bg-secondary/45 not-prose"
             data-testid="reminder-block"
           >
-            <BellRing className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+            <BellRing className="w-4 h-4 text-[hsl(var(--accent-tag))] mt-0.5 shrink-0" />
             <div className="min-w-0 flex-1">
               {displayDate && (
-                <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300">{displayDate}</div>
+                <div className="text-[11px] font-mono tabular-nums text-muted-foreground">{displayDate}</div>
               )}
               <div className="text-sm font-medium text-foreground">
                 {renderDecoratedText(String(d.text || "Hatırlatma"), highlight, `${key}-rem`)}
@@ -932,15 +1191,31 @@ export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, highligh
 
       case "drawing":
         return (
-          <div key={key} className="my-2 not-prose">
-            <DrawingViewer content={"```drawing\n" + String(d.raw || "{}") + "\n```"} height={220} />
+          <div key={key} className="my-2.5 not-prose">
+            <DrawingViewer content={"```drawing\n" + String(d.raw || "{}") + "\n```"} height={240} />
           </div>
         );
 
       case "mindmap":
         return (
-          <div key={key} className="my-2 not-prose">
-            <MindmapViewer content={"```mindmap\n" + String(d.raw || "") + "\n```"} height={260} />
+          <div key={key} className="my-2.5 not-prose">
+            <MindmapViewer content={"```mindmap\n" + String(d.raw || "") + "\n```"} height={280} />
+          </div>
+        );
+
+      case "outline":
+        return (
+          <div key={key} className="my-2.5 not-prose">
+            <OutlineViewer
+              content={String(d.raw || "")}
+              onUpdateContent={
+                onUpdateBlock && block.id
+                  ? (nextMd) => {
+                      void onUpdateBlock(block.id!, { raw: nextMd });
+                    }
+                  : undefined
+              }
+            />
           </div>
         );
 

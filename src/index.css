@@ -244,36 +244,174 @@ html { transition: background-color 0.2s ease; }
 .area-btn:hover { filter: brightness(1.12); }
 .area-btn:focus-visible circle { stroke: hsl(var(--ring)); stroke-width: 3; }
 
-/* Blok Editor (blokeditor.com) Inkwell theme integration */
-.inkwell-blok-shell {
-  font-family: 'Geist', system-ui, -apple-system, sans-serif;
-  color: hsl(var(--foreground));
+/* ============================================================================
+   Blok Editor (blokeditor.com) — Minimalist Inkwell Theme (Light & Dark)
+   Maps all core --blok-* CSS variables at root & theme attribute levels so both
+   the editor canvas and portaled slash menus / inline toolbars / action menus
+   match Inkwell's warm paper & charcoal palette seamlessly.
+   ============================================================================ */
+
+:root,
+[data-blok-theme="light"] {
+  --blok-font-sans: 'Geist', system-ui, -apple-system, sans-serif;
+  --blok-font-serif: 'Bricolage Grotesque', 'Geist', system-ui, sans-serif;
+  --blok-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
   --blok-bg: transparent;
-  --blok-surface: hsl(var(--card));
-  --blok-popover-bg: hsl(var(--popover));
-  --blok-text: hsl(var(--foreground));
-  --blok-muted: hsl(var(--muted-foreground));
-  --blok-border: hsl(var(--border));
-  --blok-accent: hsl(var(--accent-tag));
+  --blok-bg-primary: #FAF9F6;
+  --blok-bg-secondary: #F2EFEB;
+  --blok-bg-hover: rgba(26, 26, 26, 0.05);
+  --blok-surface: #FFFFFF;
+
+  --blok-text: #1A1A1A;
+  --blok-text-primary: #1A1A1A;
+  --blok-text-secondary: #5C5B58;
+  --blok-text-tertiary: #8C8A84;
+  --blok-muted: #5C5B58;
+  --blok-placeholder-color: rgba(26, 26, 26, 0.34);
+
+  --blok-border: #E5E1DA;
+  --blok-border-subtle: rgba(26, 26, 26, 0.08);
+  --blok-border-primary: #E5E1DA;
+  --blok-border-secondary: #ECE8E1;
+  --blok-border-strong: rgba(26, 26, 26, 0.22);
+
+  --blok-popover-bg: #FAF9F6;
+  --blok-popover-border: #E5E1DA;
+  --blok-popover-box-shadow: 0 12px 32px -12px rgba(26, 26, 26, 0.16), 0 2px 6px rgba(26, 26, 26, 0.06);
+  --blok-popover-item-label-text: #1A1A1A;
+  --blok-popover-search-suffix-text: #8C8A84;
+  --blok-item-hover-bg: #F2EFEB;
+  --blok-item-focus-bg: #EAE5DC;
+
+  --blok-code-bg: #F2EFEB;
+  --blok-inline-code-bg: #EFECE6;
+  --blok-inline-code-text: #B85237;
+
+  --blok-accent: #E07A5F;
+  --blok-color-accent: #E07A5F;
+  --blok-color-danger: #D14343;
+  --blok-selection: rgba(224, 122, 95, 0.18);
+  --blok-selection-inline: rgba(224, 122, 95, 0.26);
+
+  --blok-table-border: #E5E1DA;
+  --blok-table-heading-bg: #F2EFEB;
+  --blok-tooltip-bg: #1A1A1A;
 }
+
+.dark,
+[data-blok-theme="dark"] {
+  --blok-font-sans: 'Geist', system-ui, -apple-system, sans-serif;
+  --blok-font-serif: 'Bricolage Grotesque', 'Geist', system-ui, sans-serif;
+  --blok-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --blok-bg: transparent;
+  --blok-bg-primary: #141514;
+  --blok-bg-secondary: #1E201E;
+  --blok-bg-hover: rgba(234, 229, 217, 0.06);
+  --blok-surface: #1A1C1A;
+
+  --blok-text: #EAE5D9;
+  --blok-text-primary: #EAE5D9;
+  --blok-text-secondary: #A39F97;
+  --blok-text-tertiary: #72706A;
+  --blok-muted: #A39F97;
+  --blok-placeholder-color: rgba(234, 229, 217, 0.3);
+
+  --blok-border: #2A2D2A;
+  --blok-border-subtle: rgba(234, 229, 217, 0.08);
+  --blok-border-primary: #2A2D2A;
+  --blok-border-secondary: #222522;
+  --blok-border-strong: rgba(234, 229, 217, 0.24);
+
+  --blok-popover-bg: #1A1C1A;
+  --blok-popover-border: #2D302D;
+  --blok-popover-box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --blok-popover-item-label-text: #EAE5D9;
+  --blok-popover-search-suffix-text: #7C7A74;
+  --blok-item-hover-bg: #242724;
+  --blok-item-focus-bg: #2A2E2A;
+
+  --blok-code-bg: #1A1C1A;
+  --blok-inline-code-bg: #232623;
+  --blok-inline-code-text: #E2947D;
+
+  --blok-accent: #C5674D;
+  --blok-color-accent: #C5674D;
+  --blok-color-danger: #E05A5A;
+  --blok-selection: rgba(197, 103, 77, 0.24);
+  --blok-selection-inline: rgba(197, 103, 77, 0.34);
+
+  --blok-table-border: #2A2D2A;
+  --blok-table-heading-bg: #1E201E;
+  --blok-tooltip-bg: #252825;
+}
+
+/* Notion-like editor shell: generous left gutter for Blok's + and ⋮⋮ handles */
+.inkwell-blok-shell {
+  font-family: var(--blok-font-sans);
+  color: hsl(var(--foreground));
+  padding: 0.75rem 1.15rem 1.5rem 2.85rem;
+  line-height: 1.68;
+  font-size: 0.9375rem;
+}
+
+.inkwell-blok-shell--borderless {
+  padding: 0.25rem 0 2.5rem 2.5rem;
+  background: transparent;
+}
+
+@media (max-width: 640px) {
+  .inkwell-blok-shell {
+    padding: 0.625rem 0.75rem 1.25rem 2.15rem;
+  }
+  .inkwell-blok-shell--borderless {
+    padding: 0.25rem 0 2rem 2rem;
+  }
+}
+
 .inkwell-blok-shell [data-blok-editor],
 .inkwell-blok-shell .blok-editor {
-  background: transparent;
+  background: transparent !important;
   color: hsl(var(--foreground));
-  font-family: 'Geist', system-ui, -apple-system, sans-serif;
+  font-family: var(--blok-font-sans);
 }
+
+.inkwell-blok-shell [data-blok-redactor] {
+  padding-bottom: 1.5rem !important;
+}
+
+/* Editorial typography inside Blok canvas */
 .inkwell-blok-shell h1,
 .inkwell-blok-shell h2,
 .inkwell-blok-shell h3,
-.inkwell-blok-shell h4 {
-  font-family: 'Bricolage Grotesque', 'Geist', system-ui, sans-serif;
+.inkwell-blok-shell h4,
+.inkwell-blok-shell h5,
+.inkwell-blok-shell h6 {
+  font-family: var(--blok-font-serif);
+  color: hsl(var(--foreground));
   letter-spacing: -0.02em;
 }
+
 .inkwell-blok-shell code,
 .inkwell-blok-shell pre {
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-family: var(--blok-font-mono);
 }
+
 .inkwell-blok-shell [contenteditable="true"]:focus {
   outline: none;
 }
+
+/* Subtle hairline styling for Blok popovers & slash menu */
+[data-blok-testid="popover-container"],
+[data-blok-popover-opened="true"] {
+  font-family: var(--blok-font-sans);
+  border-radius: 0.625rem;
+}
+
+/* Keep custom Inkwell blocks aligned cleanly inside the canvas */
+.inkwell-blok-shell .inkwell-custom-block {
+  margin: 0.35rem 0;
+}
+
 

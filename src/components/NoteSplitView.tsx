@@ -7,13 +7,17 @@ import type { Note } from "@/types";
 import { Button } from "@/components/ui/button";
 import { extractCommentsFromContent, embedCommentsIntoContent } from "@/lib/comments";
 import { groupUnits, joinUnits, splitIntoUnits, titleForPart, type SplitUnit } from "@/lib/noteSplitMerge";
+import { isBlokContent } from "@/lib/blokContent";
 
-/** Content modes whose body is not line-based markdown and cannot be cut by lines. */
+/** Content modes whose body is not block/line-based and cannot be split. */
 export function canSplitNote(note: Note): boolean {
   if (note.archived || note.is_encrypted) return false;
+  const body = extractCommentsFromContent(note.content || "").mainContent;
+  if (isBlokContent(body)) {
+    return splitIntoUnits(body).length >= 2;
+  }
   const mode = note.custom_fields?.content_mode;
   if (mode === "mindmap" || mode === "drawing" || mode === "outline") return false;
-  const body = extractCommentsFromContent(note.content || "").mainContent;
   if (/```(mindmap|drawing)\s/.test(body)) return false;
   return splitIntoUnits(body).length >= 2;
 }

@@ -15,8 +15,6 @@ import { recordEvent } from "./analytics";
 import { scheduleEmbedding } from "./embeddings";
 import { appendTextToBlokContent, ensureBlokJson } from "../../src/lib/blokContent";
 
-const RAW_CONTENT_MODES = new Set(["drawing", "outline", "mindmap"]);
-
 export interface NewObjectInput {
   title: string;
   content?: string;
@@ -45,8 +43,9 @@ export async function assignableTypeIds(userId: string): Promise<Set<string>> {
 export async function createObject(userId: string, input: NewObjectInput) {
   const customFields = { ...(input.custom_fields || {}) };
   const rawContent = input.content || "";
-  const isRawMode = typeof customFields.content_mode === "string" && RAW_CONTENT_MODES.has(customFields.content_mode);
-  const content = rawContent && !isRawMode ? await ensureBlokJson(rawContent) : rawContent;
+  const legacyMode = typeof customFields.content_mode === "string" ? customFields.content_mode : null;
+  delete customFields.content_mode;
+  const content = rawContent ? await ensureBlokJson(rawContent, legacyMode) : rawContent;
   const title = (input.title || "").trim().slice(0, 300);
   const tagsArr = extractTags(content);
   const peopleArr = extractPeople(content);

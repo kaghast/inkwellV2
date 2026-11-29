@@ -295,7 +295,8 @@ export default function NoteComposer({
         onChange={setContent}
         title={title}
         onTitleChange={setTitle}
-        placeholder="Markdown destekli. #etiket veya @kişi yazarak otomatik tamamlama..."
+        placeholder="Yazmaya başlayın veya '/' tuşu ile blok ekleyin..."
+        minHeight={160}
         autoFocus
         onSubmit={save}
       />

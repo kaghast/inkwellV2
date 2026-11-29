@@ -1,42 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OutputData } from "@bloklabs/core";
 import { BlokEditor, useBlokHandle } from "@bloklabs/react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTheme } from "@/contexts/ThemeContext";
 import api from "@/lib/api";
 import type { Tag, Person, Note } from "@/types";
 import {
   blokToPlainText,
+  convertLegacyModeContentToBlokDoc,
   createEmptyBlokDoc,
-  markdownToBlokDataSync,
   parseBlokContent,
   serializeBlokContent,
   type BlokDocument,
 } from "@/lib/blokContent";
-import { parseTimeSlotBlock } from "@/lib/timeslot";
 import { createInkwellBlokTools } from "@/components/blok/blokTools";
-import ReminderDialog from "@/components/ReminderDialog";
-import ImageUploadDialog from "@/components/ImageUploadDialog";
-import FileUploadDialog from "@/components/FileUploadDialog";
-import TimeSlotDialog from "@/components/TimeSlotDialog";
-import MergeNoteDialog from "@/components/MergeNoteDialog";
-import { toast } from "sonner";
-import {
-  Hash,
-  AtSign,
-  Link2,
-  Image as ImageIcon,
-  BellRing,
-  CalendarClock,
-  Paperclip,
-  GitMerge,
-  Maximize2,
-  Minimize2,
-  Save,
-  Search,
-} from "lucide-react";
+import { Hash, AtSign, Link2 } from "lucide-react";
 
 export interface NoteSuggestionItem {
   note_id: string;
@@ -58,13 +35,103 @@ interface Props {
   title?: string;
   onTitleChange?: (t: string) => void;
   noteId?: string;
+  /** Optional legacy content_mode hint for unmigrated notes. */
+  contentMode?: string | null;
+  /** Clean borderless page-like mode (e.g. NewNotePage / NoteDetail). */
+  borderless?: boolean;
+  /** Minimum canvas height in pixels. */
+  minHeight?: number;
 }
 
-function toBlokDoc(raw: string): BlokDocument {
+type InlineTriggerKind = "tag" | "person" | "wikilink";
+
+interface ActiveInlineTrigger {
+  kind: InlineTriggerKind;
+  query: string;
+  node: Text;
+  startOffset: number;
+  endOffset: number;
+  rect: { top: number; left: number };
+}
+
+interface InlineSuggestionOption {
+  key: string;
+  label: string;
+  sublabel?: string;
+  insertText: string;
+}
+
+function toBlokDoc(raw: string, contentMode?: string | null): BlokDocument {
   if (!raw || !raw.trim()) return createEmptyBlokDoc();
   const parsed = parseBlokContent(raw);
   if (parsed) return parsed;
-  return markdownToBlokDataSync(raw);
+  return convertLegacyModeContentToBlokDoc(raw, contentMode);
+}
+
+/** Detect an active #tag, @person, or [[wikilink trigger right before the caret. */
+function detectInlineTrigger(container: HTMLElement | null): ActiveInlineTrigger | null {
+  if (!container) return null;
+  const sel = window.getSelection();
+  if (!sel || !sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!container.contains(range.startContainer)) return null;
+  if (range.startContainer.nodeType !== Node.TEXT_NODE) return null;
+
+  const textNode = range.startContainer as Text;
+  // Never trigger inside code blocks or inputs
+  const parentEl = textNode.parentElement;
+  if (!parentEl || parentEl.closest("code, pre, [data-blok-tool='code']")) return null;
+
+  const offset = range.startOffset;
+  const before = (textNode.nodeValue || "").slice(0, offset);
+
+  // 1. [[wikilink trigger
+  const wikiMatch = before.match(/\[\[([^\]\n]{0,60})$/);
+  if (wikiMatch) {
+    const rect = range.getBoundingClientRect();
+    return {
+      kind: "wikilink",
+      query: wikiMatch[1],
+      node: textNode,
+      startOffset: offset - wikiMatch[0].length,
+      endOffset: offset,
+      rect: { top: rect.bottom + 6, left: rect.left },
+    };
+  }
+
+  // 2. #tag trigger (must follow start of line or whitespace, never `# ` heading shortcut)
+  const tagMatch = before.match(/(?:^|\s)(#([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]*))$/);
+  if (tagMatch) {
+    // Avoid hijacking Markdown heading shortcuts (# , ## , ### ) when query is empty at col 0
+    const isLineStartEmptyHash = tagMatch[0] === "#" && before === "#";
+    if (!isLineStartEmptyHash) {
+      const rect = range.getBoundingClientRect();
+      return {
+        kind: "tag",
+        query: tagMatch[2],
+        node: textNode,
+        startOffset: offset - tagMatch[1].length,
+        endOffset: offset,
+        rect: { top: rect.bottom + 6, left: rect.left },
+      };
+    }
+  }
+
+  // 3. @person trigger (must follow start of line or whitespace)
+  const personMatch = before.match(/(?:^|\s)(@([a-zA-Z0-9_\-ğüşıöçĞÜŞİÖÇ]*))$/);
+  if (personMatch) {
+    const rect = range.getBoundingClientRect();
+    return {
+      kind: "person",
+      query: personMatch[2],
+      node: textNode,
+      startOffset: offset - personMatch[1].length,
+      endOffset: offset,
+      rect: { top: rect.bottom + 6, left: rect.left },
+    };
+  }
+
+  return null;
 }
 
 export default function MarkdownEditor({
@@ -74,17 +141,19 @@ export default function MarkdownEditor({
   autoFocus,
   onSubmit,
   onCancel,
-  title,
-  onTitleChange,
   noteId,
+  contentMode,
+  borderless = false,
+  minHeight = 220,
 }: Props) {
   const { theme } = useTheme();
   const blok = useBlokHandle();
   const tools = useMemo(() => createInkwellBlokTools(), []);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   // Seed initial document only once on mount; external prop updates sync via blok.render()
   const initialData = useMemo<OutputData>(() => {
-    const doc = toBlokDoc(value);
+    const doc = toBlokDoc(value, contentMode);
     return {
       time: doc.time,
       version: doc.version,
@@ -99,20 +168,11 @@ export default function MarkdownEditor({
   const saveTimerRef = useRef<number | null>(null);
   const isApplyingExternalRef = useRef(false);
 
-  const [reminderOpen, setReminderOpen] = useState(false);
-  const [imageOpen, setImageOpen] = useState(false);
-  const [fileOpen, setFileOpen] = useState(false);
-  const [timeSlotOpen, setTimeSlotOpen] = useState(false);
-  const [mergeOpen, setMergeOpen] = useState(false);
-  const [fullFocus, setFullFocus] = useState(false);
-
-  // Quick-insert popovers (#tag, @person, [[wikilink]])
-  const [pickerKind, setPickerKind] = useState<null | "tag" | "person" | "wikilink">(null);
-  const [pickerQuery, setPickerQuery] = useState("");
-  const [pickerTags, setPickerTags] = useState<Tag[]>([]);
-  const [pickerPeople, setPickerPeople] = useState<Person[]>([]);
-  const [pickerNotes, setPickerNotes] = useState<NoteSuggestionItem[]>([]);
-  const [pickerLoading, setPickerLoading] = useState(false);
+  // Seamless Notion-style floating autocomplete for #tag, @person, [[wikilink]]
+  const [trigger, setTrigger] = useState<ActiveInlineTrigger | null>(null);
+  const [suggestions, setSuggestions] = useState<InlineSuggestionOption[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
 
   const flushSave = useCallback(async (): Promise<string | null> => {
     if (saveTimerRef.current !== null) {
@@ -155,13 +215,13 @@ export default function MarkdownEditor({
     };
   }, []);
 
-  // Sync external `value` changes (e.g., reset to "", drag-drop tag/person, restore version)
+  // Sync external `value` changes (reset to "", drag-drop tag/person, restore version)
   useEffect(() => {
     if (value === lastEmittedRef.current) return;
     lastEmittedRef.current = value || "";
     if (!blok.isReady) return;
 
-    const nextDoc = toBlokDoc(value || "");
+    const nextDoc = toBlokDoc(value || "", contentMode);
     isApplyingExternalRef.current = true;
     const op = nextDoc.blocks.length === 0 ? blok.clear() : blok.render(nextDoc);
     Promise.resolve(op)
@@ -171,147 +231,160 @@ export default function MarkdownEditor({
           isApplyingExternalRef.current = false;
         }, 60);
       });
-  }, [value, blok]);
+  }, [value, contentMode, blok]);
 
-  // Escape exits full focus; Ctrl/Cmd+Enter saves & submits
+  // Fetch inline autocomplete suggestions when trigger changes
   useEffect(() => {
-    if (!fullFocus) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setFullFocus(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [fullFocus]);
-
-  // Load suggestions when quick-insert popover opens or query changes
-  useEffect(() => {
-    if (!pickerKind) return;
+    if (!trigger) {
+      setSuggestions([]);
+      setSelectedIndex(0);
+      return;
+    }
     let cancelled = false;
-    setPickerLoading(true);
+    setLoadingSuggestions(true);
+    const q = trigger.query.trim();
     const timer = window.setTimeout(async () => {
       try {
-        if (pickerKind === "tag") {
-          const { data } = await api.get<Tag[]>("/tags", { params: { q: pickerQuery || undefined } });
-          if (!cancelled) setPickerTags(Array.isArray(data) ? data : []);
-        } else if (pickerKind === "person") {
-          const { data } = await api.get<Person[]>("/people", { params: { q: pickerQuery || undefined } });
-          if (!cancelled) setPickerPeople(Array.isArray(data) ? data : []);
-        } else if (pickerKind === "wikilink") {
-          const { data } = await api.get<Note[]>("/notes", { params: { q: pickerQuery || undefined } });
-          if (!cancelled) {
-            const list = Array.isArray(data) ? data : [];
-            setPickerNotes(
-              list
-                .filter((n) => n.note_id !== noteId)
-                .slice(0, 15)
-                .map((n) => ({
-                  note_id: n.note_id,
-                  title: n.title || "Başlıksız Not",
-                  slug: n.slug,
-                  date: n.date,
-                  snippet: blokToPlainText(n.content || "").slice(0, 70),
-                }))
-            );
+        if (trigger.kind === "tag") {
+          const { data } = await api.get<Tag[]>("/tags", { params: { q: q || undefined } });
+          if (cancelled) return;
+          const opts: InlineSuggestionOption[] = (Array.isArray(data) ? data : []).slice(0, 8).map((t) => ({
+            key: `tag-${t.tag_id || t.name}`,
+            label: `#${t.name}`,
+            insertText: `#${t.name} `,
+          }));
+          if (q && !opts.some((o) => o.label.toLowerCase() === `#${q.toLowerCase()}`)) {
+            const clean = q.replace(/^#/, "").replace(/\s+/g, "-").toLowerCase();
+            opts.unshift({
+              key: `new-tag-${clean}`,
+              label: `#${clean}`,
+              sublabel: "Yeni etiket",
+              insertText: `#${clean} `,
+            });
           }
+          setSuggestions(opts);
+          setSelectedIndex(0);
+        } else if (trigger.kind === "person") {
+          const { data } = await api.get<Person[]>("/people", { params: { q: q || undefined } });
+          if (cancelled) return;
+          const opts: InlineSuggestionOption[] = (Array.isArray(data) ? data : []).slice(0, 8).map((p) => ({
+            key: `person-${p.person_id || p.name}`,
+            label: `@${p.name}`,
+            insertText: `@${p.name} `,
+          }));
+          if (q && !opts.some((o) => o.label.toLowerCase() === `@${q.toLowerCase()}`)) {
+            const clean = q.replace(/^@/, "").replace(/\s+/g, "-").toLowerCase();
+            opts.unshift({
+              key: `new-person-${clean}`,
+              label: `@${clean}`,
+              sublabel: "Yeni kişi",
+              insertText: `@${clean} `,
+            });
+          }
+          setSuggestions(opts);
+          setSelectedIndex(0);
+        } else if (trigger.kind === "wikilink") {
+          const { data } = await api.get<Note[]>("/notes", { params: { q: q || undefined } });
+          if (cancelled) return;
+          const list = Array.isArray(data) ? data : [];
+          const opts: InlineSuggestionOption[] = list
+            .filter((n) => n.note_id !== noteId)
+            .slice(0, 8)
+            .map((n) => ({
+              key: `note-${n.note_id}`,
+              label: n.title || "Başlıksız Not",
+              sublabel: blokToPlainText(n.content || "").slice(0, 56),
+              insertText: `[[${n.title || n.slug || n.note_id}]] `,
+            }));
+          setSuggestions(opts);
+          setSelectedIndex(0);
         }
       } catch {
-        // ignore network errors in suggestions
+        if (!cancelled) setSuggestions([]);
       } finally {
-        if (!cancelled) setPickerLoading(false);
+        if (!cancelled) setLoadingSuggestions(false);
       }
-    }, 120);
+    }, 90);
+
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [pickerKind, pickerQuery, noteId]);
+  }, [trigger?.kind, trigger?.query, noteId]);
 
-  const insertBlokBlock = useCallback(
-    async (type: string, data: Record<string, any>) => {
-      const editor = blok.current;
-      if (!editor) return;
+  const applySuggestion = useCallback(
+    (option: InlineSuggestionOption) => {
+      if (!trigger) return;
       try {
-        const count = editor.blocks.getBlocksCount();
-        const currentIdx = editor.blocks.getCurrentBlockIndex();
-        const targetIdx = currentIdx >= 0 && currentIdx < count ? currentIdx + 1 : count;
-        editor.blocks.insert(type, data, undefined, targetIdx, true);
-        await flushSave();
-      } catch (err) {
-        console.warn("Could not insert Blok block:", err);
-      }
-    },
-    [blok, flushSave]
-  );
+        const { node, startOffset, endOffset } = trigger;
+        const val = node.nodeValue || "";
+        const nextVal = val.slice(0, startOffset) + option.insertText + val.slice(endOffset);
+        node.nodeValue = nextVal;
 
-  const appendBlokBlocks = useCallback(
-    async (blocksToAppend: Array<{ type: string; data: Record<string, any> }>) => {
-      const editor = blok.current;
-      if (!editor || blocksToAppend.length === 0) return;
-      try {
-        let insertAt = editor.blocks.getBlocksCount();
-        for (const b of blocksToAppend) {
-          editor.blocks.insert(b.type, b.data, undefined, insertAt++, false);
+        const caretPos = startOffset + option.insertText.length;
+        const sel = window.getSelection();
+        if (sel) {
+          const r = document.createRange();
+          r.setStart(node, caretPos);
+          r.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(r);
         }
-        await flushSave();
-      } catch (err) {
-        console.warn("Could not append Blok blocks:", err);
-      }
-    },
-    [blok, flushSave]
-  );
 
-  const insertInlineToken = useCallback(
-    async (token: string) => {
-      const editor = blok.current;
-      if (!editor) return;
-      try {
-        const saved = await editor.save();
-        const blocks = [...(saved.blocks || [])];
-        const idx = editor.blocks.getCurrentBlockIndex();
-        const targetIdx = idx >= 0 && idx < blocks.length ? idx : blocks.length - 1;
-        const target = targetIdx >= 0 ? blocks[targetIdx] : null;
-
-        if (target && (target.type === "paragraph" || target.type === "list" || target.type === "header" || target.type === "quote")) {
-          const prevText = (target.data as any)?.text;
-          const nextSegs = Array.isArray(prevText)
-            ? [...prevText, { text: prevText.length > 0 ? ` ${token} ` : `${token} ` }]
-            : [{ text: typeof prevText === "string" && prevText ? `${prevText} ${token} ` : `${token} ` }];
-          blocks[targetIdx] = {
-            ...target,
-            data: { ...(target.data || {}), text: nextSegs },
-          };
-          const nextDoc: BlokDocument = {
-            time: Date.now(),
-            version: saved.version || "2.1.0",
-            blocks,
-          };
-          isApplyingExternalRef.current = true;
-          await blok.render(nextDoc);
-          const serialized = serializeBlokContent(nextDoc);
-          lastEmittedRef.current = serialized;
-          onChangeRef.current(serialized);
-          window.setTimeout(() => {
-            isApplyingExternalRef.current = false;
-          }, 50);
-        } else {
-          await insertBlokBlock("paragraph", { text: [{ text: `${token} ` }] });
+        // Notify Blok contenteditable that text mutated
+        const editable = node.parentElement?.closest('[contenteditable="true"]');
+        if (editable) {
+          editable.dispatchEvent(new Event("input", { bubbles: true }));
         }
+        setTrigger(null);
+        scheduleSave();
       } catch {
-        await insertBlokBlock("paragraph", { text: [{ text: `${token} ` }] });
+        setTrigger(null);
       }
     },
-    [blok, insertBlokBlock]
+    [trigger, scheduleSave]
   );
+
+  const handleKeyUp = useCallback(() => {
+    const active = detectInlineTrigger(containerRef.current);
+    setTrigger(active);
+  }, []);
 
   const handleKeyDownCapture = async (e: React.KeyboardEvent) => {
+    // Handle floating inline suggestion navigation first
+    if (trigger && suggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedIndex((i) => (i + 1) % suggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedIndex((i) => (i - 1 + suggestions.length) % suggestions.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        const chosen = suggestions[selectedIndex] || suggestions[0];
+        if (chosen) applySuggestion(chosen);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setTrigger(null);
+        return;
+      }
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && onSubmit) {
       e.preventDefault();
       await flushSave();
       onSubmit();
-    } else if (e.key === "Escape" && !fullFocus && onCancel) {
-      // Only cancel when no Blok popover/menu is open
+    } else if (e.key === "Escape" && onCancel) {
       const activePopover = document.querySelector("[data-blok-popover-opened='true'], .ce-popover--opened");
       if (!activePopover) {
         onCancel();
@@ -319,459 +392,112 @@ export default function MarkdownEditor({
     }
   };
 
-  const handleReminderConfirm = async (isoDateTime: string, text: string) => {
-    await insertBlokBlock("reminder", {
-      at: isoDateTime,
-      text: text || "Hatırlatma",
-    });
-    toast.success("Hatırlatma bloğu eklendi");
-  };
+  // Clamp popup position safely within viewport
+  const popupStyle = useMemo<React.CSSProperties | undefined>(() => {
+    if (!trigger) return undefined;
+    const width = 264;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+    const left = Math.max(12, Math.min(trigger.rect.left, vw - width - 16));
+    const top = Math.min(trigger.rect.top, vh - 260);
+    return { top, left, width };
+  }, [trigger]);
 
-  const handleTimeSlotConfirm = async (markdownBlock: string) => {
-    const inner = markdownBlock.replace(/^```timeslot\s*\n?/i, "").replace(/\n?```\s*$/, "");
-    const parsed = parseTimeSlotBlock(inner);
-    await insertBlokBlock("timeslot", { ...parsed });
-    toast.success("Zaman dilimi bloğu eklendi");
-  };
-
-  const handleImageConfirm = async (markdownImg: string) => {
-    const m = markdownImg.match(/!\[([^\]]*)\]\(([^)\s]+)/);
-    const url = m ? m[2] : markdownImg.trim();
-    const rawAlt = m ? m[1] : "";
-    const alt = rawAlt.split("|")[0].trim();
-    if (!url) return;
-    await insertBlokBlock("image", {
-      url,
-      alt,
-      caption: alt,
-    });
-    toast.success("Görsel eklendi");
-  };
-
-  const handleFileInsert = async (markdownLink: string) => {
-    const m = markdownLink.match(/\[([^\]]+)\]\(([^)\s]+)\)/);
-    if (m) {
-      const fileName = m[1].replace(/^📎\s*/, "").trim();
-      const url = m[2].trim();
-      await insertBlokBlock("file", { url, fileName });
-      toast.success("Dosya eklendi");
-    } else if (markdownLink.trim()) {
-      await insertBlokBlock("paragraph", { text: [{ text: markdownLink.trim() }] });
-    }
-  };
-
-  const handleMergeConfirm = async (mergedMarkdown: string, mergedNote: Note) => {
-    const sourceContent = mergedNote?.content || mergedMarkdown;
-    const sourceDoc = toBlokDoc(sourceContent);
-    const blocksToAdd: Array<{ type: string; data: Record<string, any> }> = [
-      { type: "divider", data: {} },
-    ];
-    if (mergedNote?.title) {
-      blocksToAdd.push({
-        type: "header",
-        data: { level: 3, text: [{ text: mergedNote.title }] },
-      });
-    }
-    for (const b of sourceDoc.blocks) {
-      if (b.parent) continue;
-      blocksToAdd.push({ type: b.type, data: (b.data as Record<string, any>) || {} });
-    }
-    await appendBlokBlocks(blocksToAdd);
-    toast.success("Not blokları birleştirildi");
-  };
-
-  const editorBody = (
+  return (
     <div
+      ref={containerRef}
       className={
-        fullFocus
-          ? "fixed inset-0 z-50 bg-background flex flex-col overflow-hidden"
-          : "relative rounded-lg border border-border bg-card/60 transition-colors focus-within:border-foreground/30"
+        borderless
+          ? "relative inkwell-blok-surface inkwell-blok-surface--borderless"
+          : "relative inkwell-blok-surface rounded-lg border border-border/80 bg-card/50 transition-colors focus-within:border-foreground/25"
       }
       onKeyDownCapture={handleKeyDownCapture}
-      onBlur={() => {
-        void flushSave();
+      onKeyUp={handleKeyUp}
+      onClick={() => {
+        if (trigger) setTrigger(null);
+      }}
+      onBlur={(e) => {
+        if (!containerRef.current?.contains(e.relatedTarget as Node | null)) {
+          setTrigger(null);
+          void flushSave();
+        }
       }}
       data-testid="blok-note-editor"
     >
-      {/* Compact Editorial Toolbar for Inkwell-specific quick inserts */}
-      <div
-        className={`flex items-center justify-between gap-1.5 flex-wrap px-2.5 py-1.5 border-b border-border/70 bg-secondary/40 ${
-          fullFocus ? "px-6 py-2.5" : "rounded-t-lg"
-        }`}
-      >
-        <div className="flex items-center gap-0.5 flex-wrap">
-          {/* #Tag Picker */}
-          <Popover
-            open={pickerKind === "tag"}
-            onOpenChange={(open) => {
-              setPickerKind(open ? "tag" : null);
-              setPickerQuery("");
-            }}
-          >
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-                title="Etiket ekle (#etiket)"
-              >
-                <Hash className="w-3.5 h-3.5 text-[hsl(var(--accent-tag))]" />
-                <span className="hidden sm:inline">Etiket</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-60 p-2" align="start">
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-muted-foreground" />
-                  <Input
-                    value={pickerQuery}
-                    onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Etiket ara veya yaz..."
-                    className="h-7 pl-7 text-xs"
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && pickerQuery.trim()) {
-                        e.preventDefault();
-                        const clean = pickerQuery.trim().replace(/^#/, "").replace(/\s+/g, "-").toLowerCase();
-                        void insertInlineToken(`#${clean}`);
-                        setPickerKind(null);
-                      }
-                    }}
-                  />
-                </div>
-                <div className="max-h-44 overflow-y-auto space-y-0.5">
-                  {pickerQuery.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const clean = pickerQuery.trim().replace(/^#/, "").replace(/\s+/g, "-").toLowerCase();
-                        void insertInlineToken(`#${clean}`);
-                        setPickerKind(null);
-                      }}
-                      className="w-full text-left px-2 py-1.5 text-xs rounded hover:bg-muted font-mono text-[hsl(var(--accent-tag))]"
-                    >
-                      + #{pickerQuery.trim().replace(/^#/, "").replace(/\s+/g, "-").toLowerCase()}
-                    </button>
-                  )}
-                  {pickerLoading ? (
-                    <div className="px-2 py-2 text-[11px] text-muted-foreground">Yükleniyor...</div>
-                  ) : (
-                    pickerTags.slice(0, 15).map((t) => (
-                      <button
-                        key={t.tag_id || t.name}
-                        type="button"
-                        onClick={() => {
-                          void insertInlineToken(`#${t.name}`);
-                          setPickerKind(null);
-                        }}
-                        className="w-full text-left px-2 py-1.5 text-xs rounded hover:bg-muted font-mono text-foreground"
-                      >
-                        #{t.name}
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          {/* @Person Picker */}
-          <Popover
-            open={pickerKind === "person"}
-            onOpenChange={(open) => {
-              setPickerKind(open ? "person" : null);
-              setPickerQuery("");
-            }}
-          >
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-                title="Kişi ekle (@kişi)"
-              >
-                <AtSign className="w-3.5 h-3.5 text-[hsl(var(--accent-mention))]" />
-                <span className="hidden sm:inline">Kişi</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-60 p-2" align="start">
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-muted-foreground" />
-                  <Input
-                    value={pickerQuery}
-                    onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Kişi ara veya yaz..."
-                    className="h-7 pl-7 text-xs"
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && pickerQuery.trim()) {
-                        e.preventDefault();
-                        const clean = pickerQuery.trim().replace(/^@/, "").replace(/\s+/g, "-").toLowerCase();
-                        void insertInlineToken(`@${clean}`);
-                        setPickerKind(null);
-                      }
-                    }}
-                  />
-                </div>
-                <div className="max-h-44 overflow-y-auto space-y-0.5">
-                  {pickerQuery.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const clean = pickerQuery.trim().replace(/^@/, "").replace(/\s+/g, "-").toLowerCase();
-                        void insertInlineToken(`@${clean}`);
-                        setPickerKind(null);
-                      }}
-                      className="w-full text-left px-2 py-1.5 text-xs rounded hover:bg-muted font-mono text-[hsl(var(--accent-mention))]"
-                    >
-                      + @{pickerQuery.trim().replace(/^@/, "").replace(/\s+/g, "-").toLowerCase()}
-                    </button>
-                  )}
-                  {pickerLoading ? (
-                    <div className="px-2 py-2 text-[11px] text-muted-foreground">Yükleniyor...</div>
-                  ) : (
-                    pickerPeople.slice(0, 15).map((p) => (
-                      <button
-                        key={p.person_id || p.name}
-                        type="button"
-                        onClick={() => {
-                          void insertInlineToken(`@${p.name}`);
-                          setPickerKind(null);
-                        }}
-                        className="w-full text-left px-2 py-1.5 text-xs rounded hover:bg-muted font-mono text-foreground"
-                      >
-                        @{p.name}
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          {/* [[Wikilink]] Picker */}
-          <Popover
-            open={pickerKind === "wikilink"}
-            onOpenChange={(open) => {
-              setPickerKind(open ? "wikilink" : null);
-              setPickerQuery("");
-            }}
-          >
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-                title="Not bağlantısı ekle ([[Not]])"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Bağlantı</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-72 p-2" align="start">
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-muted-foreground" />
-                  <Input
-                    value={pickerQuery}
-                    onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Bağlanacak notu ara..."
-                    className="h-7 pl-7 text-xs"
-                    autoFocus
-                  />
-                </div>
-                <div className="max-h-52 overflow-y-auto space-y-1">
-                  {pickerLoading ? (
-                    <div className="px-2 py-2 text-[11px] text-muted-foreground">Aranıyor...</div>
-                  ) : pickerNotes.length === 0 ? (
-                    <div className="px-2 py-2 text-[11px] text-muted-foreground">Not bulunamadı</div>
-                  ) : (
-                    pickerNotes.map((n) => (
-                      <button
-                        key={n.note_id}
-                        type="button"
-                        onClick={() => {
-                          void insertInlineToken(`[[${n.title}]]`);
-                          setPickerKind(null);
-                        }}
-                        className="w-full text-left px-2 py-1.5 rounded hover:bg-muted transition-colors"
-                      >
-                        <div className="text-xs font-medium text-foreground truncate">{n.title}</div>
-                        {n.snippet && (
-                          <div className="text-[10px] text-muted-foreground truncate">{n.snippet}</div>
-                        )}
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          <div className="h-4 w-px bg-border mx-1" />
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setReminderOpen(true)}
-            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-            title="Hatırlatma bloğu ekle"
-          >
-            <BellRing className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            <span className="hidden md:inline">Hatırlatma</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setTimeSlotOpen(true)}
-            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-            title="Zaman dilimi bloğu ekle"
-          >
-            <CalendarClock className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Zaman</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setImageOpen(true)}
-            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-            title="Görsel ekle"
-          >
-            <ImageIcon className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Görsel</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setFileOpen(true)}
-            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-            title="Dosya ekle"
-          >
-            <Paperclip className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Dosya</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setMergeOpen(true)}
-            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
-            title="Başka notu buraya birleştir"
-          >
-            <GitMerge className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Birleştir</span>
-          </Button>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <span className="hidden xl:inline text-[11px] font-mono text-muted-foreground/80 pr-1">
-            Blok eklemek için / yazın
-          </span>
-          {fullFocus && onSubmit && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={async () => {
-                await flushSave();
-                onSubmit();
-              }}
-              className="h-7 px-2.5 text-xs gap-1"
-            >
-              <Save className="w-3.5 h-3.5" /> Kaydet
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => setFullFocus((v) => !v)}
-            className="h-7 w-7 text-muted-foreground hover:text-foreground"
-            title={fullFocus ? "Tam ekrandan çık (Esc)" : "Tam ekran odak modu"}
-          >
-            {fullFocus ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-          </Button>
-        </div>
+      <div className={borderless ? "inkwell-blok-shell inkwell-blok-shell--borderless" : "inkwell-blok-shell"}>
+        <BlokEditor
+          ref={blok.ref}
+          tools={tools}
+          data={initialData}
+          theme={theme}
+          locale="tr"
+          autofocus={Boolean(autoFocus)}
+          placeholder={placeholder || "Yazmaya başlayın veya '/' tuşu ile blok ekleyin..."}
+          minHeight={minHeight}
+          onChange={() => {
+            scheduleSave();
+          }}
+          data-testid="blok-editor-surface"
+        />
       </div>
 
-      {/* Full Focus Title Header */}
-      {fullFocus && onTitleChange && (
-        <div className="max-w-3xl w-full mx-auto px-6 pt-6">
-          <Input
-            value={title || ""}
-            onChange={(e) => onTitleChange(e.target.value)}
-            placeholder="Not Başlığı..."
-            className="font-serif text-3xl font-semibold border-none px-0 h-auto shadow-none focus-visible:ring-0 bg-transparent"
-          />
+      {/* Notion-style floating inline autocomplete for #tags, @people, [[wikilinks]] */}
+      {trigger && popupStyle && (suggestions.length > 0 || loadingSuggestions) && (
+        <div
+          style={popupStyle}
+          className="fixed z-[80] rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1.5 animate-in fade-in zoom-in-95 duration-100"
+          onMouseDown={(e) => e.preventDefault()}
+          data-testid="blok-inline-autocomplete"
+        >
+          <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground border-b border-border/60 mb-1">
+            {trigger.kind === "tag" && <Hash className="w-3 h-3 text-[hsl(var(--accent-tag))]" />}
+            {trigger.kind === "person" && <AtSign className="w-3 h-3 text-[hsl(var(--accent-mention))]" />}
+            {trigger.kind === "wikilink" && <Link2 className="w-3 h-3 text-foreground/70" />}
+            <span>
+              {trigger.kind === "tag"
+                ? "Etiketler"
+                : trigger.kind === "person"
+                ? "Kişiler"
+                : "Not Bağlantısı"}
+            </span>
+          </div>
+
+          {loadingSuggestions && suggestions.length === 0 ? (
+            <div className="px-2 py-2 text-xs text-muted-foreground">Aranıyor...</div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto space-y-0.5">
+              {suggestions.map((opt, idx) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => applySuggestion(opt)}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  className={`w-full text-left px-2 py-1.5 rounded-md text-xs transition-colors flex flex-col gap-0.5 cursor-pointer ${
+                    idx === selectedIndex
+                      ? "bg-secondary text-foreground"
+                      : "text-foreground/85 hover:bg-secondary/60"
+                  }`}
+                >
+                  <span
+                    className={`truncate font-medium ${
+                      trigger.kind === "tag"
+                        ? "font-mono text-[hsl(var(--accent-tag))]"
+                        : trigger.kind === "person"
+                        ? "font-mono text-[hsl(var(--accent-mention))]"
+                        : "text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </span>
+                  {opt.sublabel && (
+                    <span className="text-[10px] text-muted-foreground truncate">{opt.sublabel}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
-
-      {/* Official Blok Editor Canvas */}
-      <div
-        className={
-          fullFocus
-            ? "flex-1 overflow-y-auto px-6 py-4"
-            : "px-3 sm:px-5 py-3 min-h-[190px]"
-        }
-      >
-        <div className={fullFocus ? "max-w-3xl mx-auto" : "inkwell-blok-shell"}>
-          <BlokEditor
-            ref={blok.ref}
-            tools={tools}
-            data={initialData}
-            theme={theme}
-            locale="tr"
-            autofocus={Boolean(autoFocus)}
-            placeholder={placeholder || "Yazmaya başlayın veya blok eklemek için '/' tuşuna basın..."}
-            minHeight={fullFocus ? 420 : 160}
-            onChange={() => {
-              scheduleSave();
-            }}
-            data-testid="blok-editor-surface"
-          />
-        </div>
-      </div>
-
-      {/* Inkwell Insert Dialogs */}
-      <ReminderDialog
-        open={reminderOpen}
-        onOpenChange={setReminderOpen}
-        onConfirm={handleReminderConfirm}
-      />
-      <TimeSlotDialog
-        open={timeSlotOpen}
-        onOpenChange={setTimeSlotOpen}
-        onConfirm={handleTimeSlotConfirm}
-      />
-      <ImageUploadDialog
-        open={imageOpen}
-        onOpenChange={setImageOpen}
-        onConfirm={handleImageConfirm}
-      />
-      <FileUploadDialog
-        open={fileOpen}
-        onOpenChange={setFileOpen}
-        onInsert={handleFileInsert}
-      />
-      <MergeNoteDialog
-        open={mergeOpen}
-        onOpenChange={setMergeOpen}
-        currentNoteId={noteId}
-        onConfirm={handleMergeConfirm}
-      />
     </div>
   );
-
-  return editorBody;
 }

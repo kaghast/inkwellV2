@@ -28,9 +28,6 @@ import { periodLabel } from "@/lib/period";
 import type { Note, LocationItem, Category, NoteType } from "@/types";
 import MarkdownView from "@/components/MarkdownView";
 import MarkdownEditor from "@/components/MarkdownEditor";
-import DrawingViewer from "@/components/drawing/DrawingViewer";
-import OutlineViewer from "@/components/outline/OutlineViewer";
-import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import NoteCommentsSection from "@/components/NoteCommentsSection";
 import NoteVersionsDialog from "@/components/NoteVersionsDialog";
 import EncryptNoteDialog from "@/components/EncryptNoteDialog";
@@ -42,7 +39,14 @@ import { DriveFileChips } from "@/components/drive/DriveFiles";
 import { CustomFieldsForm, CustomFieldsView } from "@/components/CustomFieldsRenderer";
 import { formatDisplayDatetime, toDateTimeLocal } from "@/lib/datetime";
 import { useLinkTitleSync } from "@/lib/linkTitles";
-import { appendTextToBlokContent, blokToPlainText, hasBlokContent, isBlokContent } from "@/lib/blokContent";
+import {
+  appendTextToBlokContent,
+  blokToPlainText,
+  convertLegacyModeContentToBlokDoc,
+  hasBlokContent,
+  parseBlokContent,
+  serializeBlokContent,
+} from "@/lib/blokContent";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -191,13 +195,14 @@ export default function NoteCard({
 
       const fullContentToSave = embedCommentsIntoContent(content, existingComments);
 
+      const { content_mode: _ignoredMode, ...cleanFields } = customFields || {};
       await api.put(`/notes/${note.note_id}`, {
         title: title.trim() || undefined,
         content: fullContentToSave,
         date,
         location_id: locationId,
         note_type_id: noteTypeId !== "type_plain" ? noteTypeId : null,
-        custom_fields: customFields,
+        custom_fields: cleanFields,
       });
       toast.success("Not güncellendi");
       setEditing(false);
@@ -350,15 +355,28 @@ export default function NoteCard({
     }
   }
 
-  async function handleOutlineUpdate(next: string) {
+  async function handleUpdateBlock(blockId: string, nextData: Record<string, any>) {
     try {
+      const { mainContent, comments } = extractCommentsFromContent(note.content || "");
+      const doc =
+        parseBlokContent(mainContent) ||
+        convertLegacyModeContentToBlokDoc(mainContent, note.custom_fields?.content_mode);
+      const nextDoc = {
+        ...doc,
+        blocks: doc.blocks.map((b) =>
+          b.id === blockId ? { ...b, data: { ...(b.data || {}), ...nextData } } : b
+        ),
+      };
+      const serialized = embedCommentsIntoContent(serializeBlokContent(nextDoc), comments);
+      const { content_mode: _ignoredMode, ...cleanFields } = note.custom_fields || {};
       const { data } = await api.put<Note>(`/notes/${note.note_id}`, {
-        content: next,
-        change_summary: "Görev durumu güncellendi",
+        content: serialized,
+        custom_fields: cleanFields,
+        change_summary: "Blok güncellendi",
       });
       applyServerContent(data.content);
     } catch (err: any) {
-      toast.error(formatApiError(err) || "Görev güncellenemedi");
+      toast.error(formatApiError(err) || "Blok güncellenemedi");
     }
   }
 
@@ -767,8 +785,10 @@ export default function NoteCard({
                 title={title}
                 onTitleChange={setTitle}
                 onSubmit={handleSaveEdit}
-                placeholder="Not içeriğini girin..."
+                placeholder="Yazmaya başlayın veya '/' tuşu ile blok ekleyin..."
                 noteId={note.note_id}
+                contentMode={note.custom_fields?.content_mode}
+                minHeight={180}
                 autoFocus
               />
 
@@ -822,24 +842,13 @@ export default function NoteCard({
                 </div>
               </div>
             </div>
-          ) : note.custom_fields?.content_mode === "mindmap" || (!isBlokContent(note.content) && /```mindmap\s*[\s\S]*?```/.test(note.content)) ? (
-            <div className="mt-2">
-              <MindmapViewer content={note.content} onEdit={() => setEditing(true)} height={260} />
-            </div>
-          ) : note.custom_fields?.content_mode === "drawing" || (!isBlokContent(note.content) && /```drawing\s*[\s\S]*?```/.test(note.content)) ? (
-            <div className="mt-2">
-              <DrawingViewer content={note.content} onEdit={() => setEditing(true)} height={220} />
-            </div>
-          ) : note.custom_fields?.content_mode === "outline" ? (
-            <div className="mt-2">
-              <OutlineViewer
-                content={note.content}
-                onEdit={() => setEditing(true)}
-                onUpdateContent={canUpdateTasks ? handleOutlineUpdate : undefined}
-              />
-            </div>
           ) : (
-            <MarkdownView content={note.content} onTaskToggle={canUpdateTasks ? handleTaskToggle : undefined} />
+            <MarkdownView
+              content={note.content}
+              contentMode={note.custom_fields?.content_mode}
+              onTaskToggle={canUpdateTasks ? handleTaskToggle : undefined}
+              onUpdateBlock={canUpdateTasks ? handleUpdateBlock : undefined}
+            />
           )}
 
           {/* Note footer: areas, tags & people */}

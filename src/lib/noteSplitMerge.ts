@@ -174,11 +174,32 @@ function classifyBlokBlock(b: OutputBlockData, allBlocks: OutputBlockData[]): Sp
     case "divider":
       return { raw, kind: "hr", preview: "", blokBlocks: owned };
     case "image":
-      return { raw, kind: "text", preview: `🖼 ${d.caption || d.alt || "görsel"}`, blokBlocks: owned };
+      return { raw, kind: "text", preview: `Görsel: ${d.caption || d.alt || "Görsel"}`, blokBlocks: owned };
+    case "mindmap":
+      return { raw, kind: "text", preview: "Zihin Haritası bloğu", blokBlocks: owned };
+    case "drawing":
+      return { raw, kind: "text", preview: "Çizim & Şema bloğu", blokBlocks: owned };
+    case "outline":
+      return { raw, kind: "list", preview: "Outline bloğu", blokBlocks: owned };
+    case "database":
+      return { raw, kind: "table", preview: `Veritabanı: ${d.title || "Tablo"}`, blokBlocks: owned };
+    case "tabs":
+      return { raw, kind: "text", preview: "Sekmeler bloğu", blokBlocks: owned };
+    case "column_list":
+    case "columns":
+      return { raw, kind: "text", preview: "Sütunlar bloğu", blokBlocks: owned };
+    case "bookmark":
+      return { raw, kind: "text", preview: d.meta?.title || d.link || "Yer imi", blokBlocks: owned };
+    case "file":
+      return { raw, kind: "text", preview: d.title || d.name || "Dosya eki", blokBlocks: owned };
+    case "audio":
+      return { raw, kind: "text", preview: d.caption || "Ses kaydı", blokBlocks: owned };
+    case "video":
+      return { raw, kind: "text", preview: d.caption || "Video", blokBlocks: owned };
     case "reminder":
-      return { raw, kind: "text", preview: `⏰ ${d.text || "Hatırlatma"}`, blokBlocks: owned };
+      return { raw, kind: "text", preview: `Hatırlatma: ${d.text || "Hatırlatma"}`, blokBlocks: owned };
     case "timeslot":
-      return { raw, kind: "text", preview: `🕒 ${d.title || "Zaman dilimi"}`, blokBlocks: owned };
+      return { raw, kind: "text", preview: `Zaman dilimi: ${d.title || "Zaman dilimi"}`, blokBlocks: owned };
     default:
       return {
         raw,

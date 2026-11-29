@@ -56,9 +56,8 @@ import {
   verifyFirebaseIdToken,
 } from "./server/services/googleAuth";
 import { blokToPlainText, ensureBlokJson, isBlokContent } from "./src/lib/blokContent";
-import { migrateMarkdownNotesToBlok } from "./server/services/migrateToBlok";
+import { migrateMarkdownNotesToBlok, migrateVisualModesToBlokBlocks } from "./server/services/migrateToBlok";
 
-const RAW_CANVAS_MODES = new Set(["drawing", "outline", "mindmap"]);
 async function normalizeNoteContentForStorage(
   raw: string | undefined | null,
   customFields?: Record<string, any> | null
@@ -66,10 +65,7 @@ async function normalizeNoteContentForStorage(
   const text = raw || "";
   if (!text.trim()) return "";
   const mode = customFields && typeof customFields === "object" ? customFields.content_mode : undefined;
-  if (typeof mode === "string" && RAW_CANVAS_MODES.has(mode)) {
-    return text;
-  }
-  return ensureBlokJson(text);
+  return ensureBlokJson(text, typeof mode === "string" ? mode : null);
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -4522,6 +4518,30 @@ api.get("/link-preview", authMiddleware, async (req: AuthRequest, res: Response)
   }
 });
 
+// Blok native Bookmark tool unfurl endpoint ({ success: 1, link, meta })
+api.get("/blok/bookmark-meta", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const url = String(req.query.url || "").trim();
+  if (!url || !/^https?:\/\//i.test(url)) {
+    return res.status(400).json({ success: 0, detail: "Valid HTTP(S) URL is required" });
+  }
+  try {
+    const preview = await getLinkPreview(url);
+    return res.json({
+      success: 1,
+      link: preview.url,
+      meta: {
+        title: preview.title,
+        description: preview.description,
+        image: preview.image ? { url: preview.image } : undefined,
+        favicon: preview.favicon || undefined,
+        domain: preview.site_name || undefined,
+      },
+    });
+  } catch {
+    return res.status(502).json({ success: 0 });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Reminders Endpoints
 // ---------------------------------------------------------------------------
@@ -4585,6 +4605,9 @@ async function startServer() {
     await runOnce("2026_11_22_005_backfill_wikilink_relations", backfillWikilinkRelations);
     await runOnce("2026_11_28_013_markdown_to_blok_json", async () => {
       await migrateMarkdownNotesToBlok();
+    });
+    await runOnce("2026_11_28_014_visual_modes_to_blok_blocks", async () => {
+      await migrateVisualModesToBlokBlocks();
     });
     // Optional: pgvector on Postgres servers that have the extension
     await initPgvector(Boolean(pool));

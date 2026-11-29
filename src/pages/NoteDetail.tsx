@@ -16,7 +16,13 @@ import { DriveFilesField } from "@/components/drive/DriveFiles";
 import LocationPicker from "@/components/LocationPicker";
 import { CustomFieldsForm, CustomFieldsView } from "@/components/CustomFieldsRenderer";
 import { formatDisplayDatetime, toDateTimeLocal } from "@/lib/datetime";
-import { appendTextToBlokContent, blokToPlainText, isBlokContent } from "@/lib/blokContent";
+import {
+  appendTextToBlokContent,
+  blokToPlainText,
+  convertLegacyModeContentToBlokDoc,
+  parseBlokContent,
+  serializeBlokContent,
+} from "@/lib/blokContent";
 import { extractWikilinkTargets } from "@/lib/wikilinks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,9 +53,6 @@ import {
   Kanban,
   Link2,
   ArrowUpRight,
-  FileText,
-  PenTool,
-  ListTree,
   Archive,
   ArchiveRestore,
   Maximize2,
@@ -72,12 +75,6 @@ import {
 import NoteSplitView, { canSplitNote } from "@/components/NoteSplitView";
 import { toast } from "sonner";
 import type { Note, LocationItem, NoteType, Category } from "@/types";
-import DrawingEditor from "@/components/drawing/DrawingEditor";
-import DrawingViewer from "@/components/drawing/DrawingViewer";
-import OutlineEditor from "@/components/outline/OutlineEditor";
-import OutlineViewer from "@/components/outline/OutlineViewer";
-import MindmapEditor from "@/components/mindmap/MindmapEditor";
-import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import NoteCommentsSection from "@/components/NoteCommentsSection";
 import NoteVersionsDialog from "@/components/NoteVersionsDialog";
 import EncryptNoteDialog from "@/components/EncryptNoteDialog";
@@ -96,28 +93,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-
-export type ContentMode = "markdown" | "drawing" | "outline" | "mindmap";
-
-function detectContentMode(content: string, customFields?: Record<string, any>): ContentMode {
-  if (customFields?.content_mode) {
-    return customFields.content_mode as ContentMode;
-  }
-  if (isBlokContent(content)) {
-    return "markdown";
-  }
-  if (/```drawing\s*[\s\S]*?```/.test(content)) {
-    return "drawing";
-  }
-  if (/```mindmap\s*[\s\S]*?```/.test(content)) {
-    return "mindmap";
-  }
-  const lines = (content || "").trim().split("\n").filter((l) => l.trim().length > 0);
-  if (lines.length >= 2 && lines.every((l) => /^([ \t]*[-*+]|\d+\.)/.test(l))) {
-    return "outline";
-  }
-  return "markdown";
-}
 
 export default function NoteDetail() {
   const { id } = useParams<{ id: string }>();
@@ -142,7 +117,6 @@ export default function NoteDetail() {
   const [loc, setLoc] = useState<LocationItem | null>(null);
   const [noteTypes, setNoteTypes] = useState<NoteType[]>([]);
   const [editing, setEditing] = useState(searchParams.get("edit") === "true");
-  const [contentMode, setContentMode] = useState<ContentMode>("markdown");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [dateTime, setDateTime] = useState("");
@@ -245,8 +219,7 @@ export default function NoteDetail() {
         setNote(data);
         setAllNotes(Array.isArray(allNotesRes.data) ? allNotesRes.data : []);
         setTitle(data.title || "");
-        setContent(data.content || "");
-        setContentMode(detectContentMode(data.content || "", data.custom_fields));
+        setContent(extractCommentsFromContent(data.content || "").mainContent);
         setDateTime(toDateTimeLocal(data.date));
         setInlineDateVal(toDateTimeLocal(data.date));
         setSlug(data.slug || "");
@@ -340,10 +313,7 @@ export default function NoteDetail() {
     if (!note) return;
     setBusy(true);
     try {
-      const updatedFields = {
-        ...customFields,
-        content_mode: contentMode,
-      };
+      const { content_mode: _ignoredMode, ...updatedFields } = customFields || {};
       const { comments: existingComments } = extractCommentsFromContent(note.content);
 
       const fullContentToSave = embedCommentsIntoContent(content, existingComments);
@@ -363,7 +333,7 @@ export default function NoteDetail() {
       setSlug(data.slug || "");
       if (!keepEditing) setEditing(false);
       setContent(extractCommentsFromContent(data.content || "").mainContent);
-      setContentMode(detectContentMode(data.content || "", data.custom_fields));
+      setCustomFields(data.custom_fields || {});
       setLoc(locations.find((l) => l.location_id === data.location_id) || null);
       toast.success(keepEditing ? "Değişiklikler kaydedildi" : "Not kaydedildi");
 
@@ -377,7 +347,37 @@ export default function NoteDetail() {
     }
   }
 
-  // Global Ctrl+S shortcut: Save note without exiting editing mode, regardless of active content mode
+  const handleUpdateBlock = useCallback(
+    async (blockId: string, nextData: Record<string, any>) => {
+      if (!note || note.archived) return;
+      try {
+        const { mainContent, comments } = extractCommentsFromContent(note.content || "");
+        const doc =
+          parseBlokContent(mainContent) ||
+          convertLegacyModeContentToBlokDoc(mainContent, note.custom_fields?.content_mode);
+        const nextDoc = {
+          ...doc,
+          blocks: doc.blocks.map((b) =>
+            b.id === blockId ? { ...b, data: { ...(b.data || {}), ...nextData } } : b
+          ),
+        };
+        const serialized = embedCommentsIntoContent(serializeBlokContent(nextDoc), comments);
+        const { content_mode: _ignoredMode, ...cleanFields } = note.custom_fields || {};
+        const { data } = await api.put<Note>(`/notes/${note.note_id}`, {
+          content: serialized,
+          custom_fields: cleanFields,
+          change_summary: "Blok güncellendi",
+        });
+        setNote(data);
+        setContent(extractCommentsFromContent(data.content || "").mainContent);
+      } catch (err: any) {
+        toast.error(formatApiError(err) || "Blok güncellenemedi");
+      }
+    },
+    [note]
+  );
+
+  // Global Ctrl+S shortcut: Save note without exiting editing mode
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) {
@@ -389,7 +389,7 @@ export default function NoteDetail() {
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [note, content, title, dateTime, slug, locationId, noteTypeId, customFields, contentMode, editing]);
+  }, [note, content, title, dateTime, slug, locationId, noteTypeId, customFields, editing]);
 
   async function handleTogglePin() {
     if (!note) return;
@@ -860,115 +860,36 @@ export default function NoteDetail() {
               />
             )}
 
-            {/* 3-Mode Content Switcher in Edit Mode */}
-            <div className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-secondary/60 border border-border/80 flex-wrap">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground px-1.5">
-                <span>İçerik Düzenleme Modu:</span>
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="flex items-center gap-1 bg-background p-0.5 rounded-md border border-border">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setContentMode("markdown");
-                      setCustomFields((prev) => ({ ...prev, content_mode: "markdown" }));
-                    }}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                      contentMode === "markdown"
-                        ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                        : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <FileText className="w-3.5 h-3.5" /> Metin (Markdown)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setContentMode("drawing");
-                      setCustomFields((prev) => ({ ...prev, content_mode: "drawing" }));
-                      if (!/```drawing/.test(content)) {
-                        setContent("```drawing\n{\n  \"version\": 1,\n  \"elements\": [],\n  \"gridMode\": \"dots\"\n}\n```");
-                      }
-                    }}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                      contentMode === "drawing"
-                        ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                        : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <PenTool className="w-3.5 h-3.5" /> Çizim & Şema
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setContentMode("outline");
-                      setCustomFields((prev) => ({ ...prev, content_mode: "outline" }));
-                      if (!content.trim() || /```drawing/.test(content)) {
-                        setContent("- [ ] İlk ana madde\n  - [ ] Alt görev veya not\n- [ ] İkinci ana madde");
-                      }
-                    }}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                      contentMode === "outline"
-                        ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                        : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <ListTree className="w-3.5 h-3.5" /> Hiyerarşik Outline
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setContentMode("mindmap");
-                      setCustomFields((prev) => ({ ...prev, content_mode: "mindmap" }));
-                      if (!content.trim() || /```drawing/.test(content)) {
-                        setContent("# " + (title || "Ana Konu") + "\n## Fikir 1\n- Alt madde 1\n- Alt madde 2\n## Fikir 2\n- Alt madde 3");
-                      }
-                    }}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                      contentMode === "mindmap"
-                        ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                        : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Network className="w-3.5 h-3.5" /> Zihin Haritası
-                  </button>
-                </div>
-
-                {/* Global Full Focus Button */}
-                <button
-                  type="button"
-                  onClick={() => setDetailFullFocus(!detailFullFocus)}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-all cursor-pointer ${
-                    detailFullFocus
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "bg-primary/10 hover:bg-primary/20 text-primary border border-primary/25 shadow-2xs"
-                  }`}
-                  title="Tam Odaklanma Modu (Esc ile çıkış)"
-                  data-testid="detail-full-focus-toggle-btn"
-                >
-                  {detailFullFocus ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                  <span>Full Focus</span>
-                </button>
-              </div>
+            {/* Subtle editor header: Full Focus button only (no toolbar) */}
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setDetailFullFocus(!detailFullFocus)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  detailFullFocus
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground hover:text-foreground hover:bg-secondary/70 border border-border/70"
+                }`}
+                title="Tam Odaklanma Modu (Esc ile çıkış)"
+                data-testid="detail-full-focus-toggle-btn"
+              >
+                {detailFullFocus ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span>Full Focus</span>
+              </button>
             </div>
 
-            {/* Active Editor */}
-            {contentMode === "drawing" ? (
-              <DrawingEditor initialContent={content} onChange={setContent} height={520} />
-            ) : contentMode === "outline" ? (
-              <OutlineEditor initialContent={content} onChange={setContent} />
-            ) : contentMode === "mindmap" ? (
-              <MindmapEditor initialContent={content} onChange={setContent} height={520} isFullFocus={detailFullFocus} />
-            ) : (
-              <MarkdownEditor
-                value={content}
-                onChange={setContent}
-                title={title}
-                onTitleChange={setTitle}
-                onSubmit={() => save(true)}
-                noteId={note.note_id}
-              />
-            )}
+            {/* Unified Notion-like Blok Editor */}
+            <MarkdownEditor
+              value={content}
+              onChange={setContent}
+              title={title}
+              onTitleChange={setTitle}
+              onSubmit={() => save(true)}
+              noteId={note.note_id}
+              contentMode={note.custom_fields?.content_mode}
+              borderless
+              minHeight={340}
+            />
 
             <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-border/60">
               <div className="flex items-center gap-2">
@@ -1007,7 +928,6 @@ export default function NoteDetail() {
                     setEditing(false);
                     setTitle(note.title);
                     setContent(extractCommentsFromContent(note.content).mainContent);
-                    setContentMode(detectContentMode(note.content, note.custom_fields));
                     setDateTime(toDateTimeLocal(note.date));
                     setSlug(note.slug || "");
                     setNoteTypeId(note.note_type_id || "type_plain");
@@ -1315,50 +1235,13 @@ export default function NoteDetail() {
               data-testid="note-content-view-container"
               title="Düzenlemek için çift tıklayın"
             >
-              {contentMode === "drawing" || /```drawing\s*[\s\S]*?```/.test(note.content) ? (
-                <DrawingViewer
-                  content={note.content}
-                  onEdit={() => {
-                    setContentMode("drawing");
-                    setEditing(true);
-                  }}
-                />
-              ) : contentMode === "outline" ? (
-                <OutlineViewer
-                  content={note.content}
-                  onEdit={() => {
-                    setContentMode("outline");
-                    setEditing(true);
-                  }}
-                  onUpdateContent={note.archived ? undefined : async (newContent) => {
-                    try {
-                      const { data } = await api.put<Note>(`/notes/${note.note_id}`, {
-                        title: note.title,
-                        content: newContent,
-                        date: note.date,
-                        location_id: note.location_id,
-                        note_type_id: note.note_type_id,
-                        custom_fields: note.custom_fields,
-                      });
-                      setNote(data);
-                      setContent(newContent);
-                    } catch {
-                      toast.error("Güncellenemedi");
-                    }
-                  }}
-                />
-              ) : contentMode === "mindmap" || /```mindmap\s*[\s\S]*?```/.test(note.content) ? (
-                <MindmapViewer
-                  content={note.content}
-                  onEdit={() => {
-                    setContentMode("mindmap");
-                    setEditing(true);
-                  }}
-                />
-              ) : (
-                <FilterProvider value={drawerFilter}>
+              <FilterProvider value={drawerFilter}>
                 <MarkdownView
                   content={note.content}
+                  contentMode={note.custom_fields?.content_mode}
+                  onUpdateBlock={
+                    note.archived || (note.is_encrypted && !isUnlocked) ? undefined : handleUpdateBlock
+                  }
                   onTaskToggle={
                     note.archived || (note.is_encrypted && !isUnlocked)
                       ? undefined
@@ -1391,8 +1274,7 @@ export default function NoteDetail() {
                         }
                   }
                 />
-                </FilterProvider>
-              )}
+              </FilterProvider>
             </div>
             )}
 
@@ -1540,7 +1422,7 @@ export default function NoteDetail() {
                           </div>
 
                           <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                            {rNote.content?.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$1") || "İçerik yok..."}
+                            {blokToPlainText(rNote.content || "").replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$1") || "İçerik yok..."}
                           </p>
                         </div>
 
@@ -1576,71 +1458,17 @@ export default function NoteDetail() {
         )}
       </main>
 
-      {/* Detail Full Focus Overlay for all 3 Content Editing Modes */}
+      {/* Detail Full Focus Overlay */}
       {detailFullFocus && editing && (
         <div
-          className="fixed inset-0 z-[100] bg-background flex flex-col p-3 sm:p-6 md:p-8 animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
+          className="fixed inset-0 z-[100] bg-background flex flex-col p-3 sm:p-6 md:p-8 animate-in fade-in zoom-in-95 duration-150 overflow-y-auto"
           data-testid="detail-full-focus-overlay"
         >
           {/* Full Focus Top Header */}
-          <div className="max-w-6xl w-full mx-auto flex items-center justify-between pb-3 mb-3 border-b border-border/50 select-none shrink-0 flex-wrap gap-2">
-            <div className="flex items-center gap-3 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 text-primary font-semibold text-xs border border-primary/20 shadow-2xs">
-                <Sparkles className="w-3.5 h-3.5" /> Full Focus Modu
-              </span>
-
-              {/* 3-Mode Content Switcher inside Full Focus */}
-              <div className="flex items-center gap-1 bg-secondary/80 p-0.5 rounded-lg border border-border">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContentMode("markdown");
-                    setCustomFields((prev) => ({ ...prev, content_mode: "markdown" }));
-                  }}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                    contentMode === "markdown"
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" /> Metin (Markdown)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContentMode("drawing");
-                    setCustomFields((prev) => ({ ...prev, content_mode: "drawing" }));
-                    if (!/```drawing/.test(content)) {
-                      setContent("```drawing\n{\n  \"version\": 1,\n  \"elements\": [],\n  \"gridMode\": \"dots\"\n}\n```");
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                    contentMode === "drawing"
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <PenTool className="w-3.5 h-3.5" /> Çizim & Şema
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContentMode("outline");
-                    setCustomFields((prev) => ({ ...prev, content_mode: "outline" }));
-                    if (!content.trim() || /```drawing/.test(content)) {
-                      setContent("- [ ] İlk ana madde\n  - [ ] Alt görev veya not\n- [ ] İkinci ana madde");
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-all cursor-pointer ${
-                    contentMode === "outline"
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <ListTree className="w-3.5 h-3.5" /> Outline
-                </button>
-              </div>
-            </div>
+          <div className="max-w-4xl w-full mx-auto flex items-center justify-between pb-3 mb-4 border-b border-border/50 select-none shrink-0 flex-wrap gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary text-foreground font-medium text-xs border border-border/80">
+              <Sparkles className="w-3.5 h-3.5 text-muted-foreground" /> Full Focus
+            </span>
 
             <div className="flex items-center gap-2">
               <Button
@@ -1669,29 +1497,26 @@ export default function NoteDetail() {
           </div>
 
           {/* Full Focus Editor Body */}
-          <div className="max-w-6xl w-full mx-auto flex-1 flex flex-col min-h-0">
+          <div className="max-w-4xl w-full mx-auto flex-1 flex flex-col min-h-0">
             <Input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Not Başlığı (isteğe bağlı)..."
-              className="text-2xl sm:text-3xl font-serif border-0 px-0 focus-visible:ring-0 shadow-none bg-transparent mb-3 placeholder:text-muted-foreground/40 font-bold shrink-0"
+              className="text-2xl sm:text-3xl font-serif border-0 px-0 focus-visible:ring-0 shadow-none bg-transparent mb-4 placeholder:text-muted-foreground/40 font-bold shrink-0"
             />
 
-            <div className="flex-1 min-h-0 flex flex-col">
-              {contentMode === "drawing" ? (
-                <DrawingEditor initialContent={content} onChange={setContent} isFullFocus={false} height="100%" />
-              ) : contentMode === "outline" ? (
-                <OutlineEditor initialContent={content} onChange={setContent} isFullFocus={false} />
-              ) : (
-                <MarkdownEditor
-                  value={content}
-                  onChange={setContent}
-                  title={title}
-                  onTitleChange={setTitle}
-                  onSubmit={save}
-                  noteId={note.note_id}
-                />
-              )}
+            <div className="flex-1 min-h-0">
+              <MarkdownEditor
+                value={content}
+                onChange={setContent}
+                title={title}
+                onTitleChange={setTitle}
+                onSubmit={save}
+                noteId={note.note_id}
+                contentMode={note.custom_fields?.content_mode}
+                borderless
+                minHeight={480}
+              />
             </div>
           </div>
         </div>
@@ -1708,10 +1533,9 @@ export default function NoteDetail() {
         onRestored={(restoredNote) => {
           setNote(restoredNote);
           setTitle(restoredNote.title);
-          setContent(restoredNote.content);
+          setContent(extractCommentsFromContent(restoredNote.content || "").mainContent);
           setDateTime(toDateTimeLocal(restoredNote.date));
           setCustomFields(restoredNote.custom_fields || {});
-          setContentMode(detectContentMode(restoredNote.content, restoredNote.custom_fields));
         }}
       />
 
