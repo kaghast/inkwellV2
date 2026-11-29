@@ -5,14 +5,20 @@ import { useTheme } from "@/contexts/ThemeContext";
 import api from "@/lib/api";
 import type { Tag, Person, Note } from "@/types";
 import {
+  applySidebarItemToBlock,
   blokToPlainText,
   convertLegacyModeContentToBlokDoc,
   createEmptyBlokDoc,
+  getActiveSidebarDragItem,
   parseBlokContent,
+  parseSidebarDragPayload,
   serializeBlokContent,
+  setActiveSidebarDragItem,
   type BlokDocument,
+  type SidebarDropItem,
 } from "@/lib/blokContent";
 import { createInkwellBlokTools } from "@/components/blok/blokTools";
+import { toast } from "sonner";
 import {
   Hash,
   AtSign,
@@ -74,6 +80,8 @@ interface Props {
   borderless?: boolean;
   /** Minimum canvas height in pixels. */
   minHeight?: number;
+  /** Optional callback invoked when a sidebar item is dropped directly onto a block in Edit mode. */
+  onSidebarItemDropped?: (item: SidebarDropItem, blockId: string) => void;
 }
 
 type InlineTriggerKind = "tag" | "person" | "wikilink";
@@ -431,6 +439,14 @@ export default function MarkdownEditor({
   // Mobile/Tablet Block Picker Bottom Sheet
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [mobileBlockFilter, setMobileBlockFilter] = useState("");
+  const dragHighlightElRef = useRef<HTMLElement | null>(null);
+
+  const clearBlockDragHighlight = useCallback(() => {
+    if (dragHighlightElRef.current) {
+      dragHighlightElRef.current.classList.remove("inkwell-blok-drop-target");
+      dragHighlightElRef.current = null;
+    }
+  }, []);
 
   const flushSave = useCallback(async (): Promise<string | null> => {
     if (saveTimerRef.current !== null) {
@@ -795,6 +811,108 @@ export default function MarkdownEditor({
     );
   }, [mobileBlockFilter]);
 
+  const findBlokBlockElement = (target: EventTarget | null): HTMLElement | null => {
+    if (!(target instanceof HTMLElement)) return null;
+    return (
+      target.closest<HTMLElement>("[data-blok-id]") ||
+      target.closest<HTMLElement>("[data-id]") ||
+      target.closest<HTMLElement>('[data-blok-component="block"]') ||
+      target.closest<HTMLElement>(".ce-block")
+    );
+  };
+
+  const handleEditorDragOver = (e: React.DragEvent) => {
+    const active = getActiveSidebarDragItem();
+    const hasJson = Array.from(e.dataTransfer?.types || []).includes("application/json");
+    if (!active && !hasJson) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "copy";
+
+    const blockEl = findBlokBlockElement(e.target);
+    if (dragHighlightElRef.current !== blockEl) {
+      clearBlockDragHighlight();
+      if (blockEl) {
+        blockEl.classList.add("inkwell-blok-drop-target");
+        dragHighlightElRef.current = blockEl;
+      }
+    }
+  };
+
+  const handleEditorDragLeave = (e: React.DragEvent) => {
+    if (!containerRef.current?.contains(e.relatedTarget as Node | null)) {
+      clearBlockDragHighlight();
+    }
+  };
+
+  const handleEditorDrop = async (e: React.DragEvent) => {
+    const blockEl = findBlokBlockElement(e.target);
+    clearBlockDragHighlight();
+
+    const raw = e.dataTransfer?.getData("application/json") || "";
+    const parsed = parseSidebarDragPayload(raw);
+    const fallback = getActiveSidebarDragItem();
+    setActiveSidebarDragItem(null);
+
+    const item = parsed || fallback;
+    if (!item) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    try {
+      const saved = blok.isReady ? await blok.save() : null;
+      const baseSerialized = saved
+        ? serializeBlokContent({
+            time: saved.time || Date.now(),
+            version: saved.version || "2.1.0",
+            blocks: saved.blocks || [],
+          })
+        : value || "";
+
+      // Resolve exact target block id from DOM attribute or index among rendered Blok blocks
+      let targetBlockId: string | null =
+        blockEl?.getAttribute("data-blok-id") || blockEl?.getAttribute("data-id") || null;
+
+      if (!targetBlockId && blockEl && containerRef.current && saved?.blocks?.length) {
+        const allBlockEls = Array.from(
+          containerRef.current.querySelectorAll<HTMLElement>(
+            '[data-blok-id], [data-blok-component="block"], .ce-block'
+          )
+        );
+        const topLevelBlocks = saved.blocks.filter((b) => !b.parent);
+        const domIdx = allBlockEls.indexOf(blockEl);
+        if (domIdx >= 0 && topLevelBlocks[domIdx]?.id) {
+          targetBlockId = topLevelBlocks[domIdx].id!;
+        }
+      }
+
+      const result = applySidebarItemToBlock(baseSerialized, targetBlockId, item, contentMode);
+      const nextDoc = parseBlokContent(result.content);
+      if (nextDoc && blok.isReady) {
+        isApplyingExternalRef.current = true;
+        try {
+          await blok.render(nextDoc);
+        } finally {
+          window.setTimeout(() => {
+            isApplyingExternalRef.current = false;
+          }, 60);
+        }
+      }
+      lastEmittedRef.current = result.content;
+      onChangeRef.current(result.content);
+
+      if (onSidebarItemDropped) {
+        onSidebarItemDropped(item, result.blockId);
+      } else if (result.addedText) {
+        toast.success(`"${result.addedText}" bloğa eklendi`);
+      }
+    } catch (err) {
+      console.warn("Sidebar drop onto Blok editor block failed:", err);
+    }
+  };
+
   return (
     <div
       ref={containerRef}
@@ -803,6 +921,9 @@ export default function MarkdownEditor({
           ? "relative inkwell-blok-surface inkwell-blok-surface--borderless"
           : "relative inkwell-blok-surface rounded-lg border border-border/80 bg-card/50 transition-colors focus-within:border-foreground/25"
       }
+      onDragOver={handleEditorDragOver}
+      onDragLeave={handleEditorDragLeave}
+      onDrop={handleEditorDrop}
       onKeyDownCapture={handleKeyDownCapture}
       onKeyUp={handleKeyUp}
       onClick={() => {

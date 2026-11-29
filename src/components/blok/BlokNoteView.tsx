@@ -30,7 +30,16 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { highlightText } from "@/lib/highlight";
 import { inspectBlokLists, type Signifier, type TaskState } from "@/lib/tasks";
-import { richTextToPlain, type BlokDocument, type RichTextSegment } from "@/lib/blokContent";
+import {
+  getActiveSidebarDragItem,
+  parseSidebarDragPayload,
+  richTextToPlain,
+  setActiveSidebarDragItem,
+  type BlockMetaToken,
+  type BlokDocument,
+  type RichTextSegment,
+  type SidebarDropItem,
+} from "@/lib/blokContent";
 import { isGmap, isYoutube, extractYoutubeId } from "@/lib/blocks";
 import TimeSlotCard from "@/components/TimeSlotCard";
 import DrawingViewer from "@/components/drawing/DrawingViewer";
@@ -100,6 +109,75 @@ function MentionLinkChip({ name }: { name: string }) {
     >
       @{name}
     </Link>
+  );
+}
+
+function LocationLinkChip({ id, label }: { id?: string; label: string }) {
+  const { tryAddFilter } = useFilter();
+  const cleanLabel = label.replace(/^📍\s*/, "").trim() || "Konum";
+  if (!id) {
+    return <span className="text-xs text-muted-foreground">📍 {cleanLabel}</span>;
+  }
+  return (
+    <Link
+      to={`/location/${encodeURIComponent(id)}`}
+      className="text-xs text-primary hover:underline inline-flex items-center gap-0.5"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (tryAddFilter("location", id, e)) e.preventDefault();
+      }}
+    >
+      <span>📍 {cleanLabel}</span>
+    </Link>
+  );
+}
+
+function BlockTokensBar({
+  tokens,
+  onRemove,
+}: {
+  tokens: BlockMetaToken[];
+  onRemove?: (idx: number) => void;
+}) {
+  if (!tokens || tokens.length === 0) return null;
+  return (
+    <div
+      className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground not-prose"
+      data-testid="block-meta-tokens"
+    >
+      {tokens.map((tok, idx) => (
+        <span key={`${tok.type}-${tok.text}-${idx}`} className="group/tok inline-flex items-center gap-1">
+          {idx > 0 && (
+            <span className="text-border select-none" aria-hidden="true">
+              ·
+            </span>
+          )}
+          {tok.type === "tag" ? (
+            <TagLinkChip name={tok.label || tok.text.replace(/^#/, "")} />
+          ) : tok.type === "person" ? (
+            <MentionLinkChip name={tok.label || tok.text.replace(/^@/, "")} />
+          ) : tok.type === "location" ? (
+            <LocationLinkChip id={tok.id} label={tok.label || tok.text} />
+          ) : (
+            <span className="text-foreground/85">{tok.text}</span>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(idx);
+              }}
+              className="opacity-0 group-hover/tok:opacity-100 focus:opacity-100 text-muted-foreground hover:text-destructive transition-opacity p-0.5 cursor-pointer"
+              title="Bloktan kaldır"
+              aria-label="Bloktan kaldır"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -560,11 +638,37 @@ export interface BlokNoteViewProps {
   onTaskToCard?: (taskIndex: number) => void | Promise<void>;
   /** Optional callback to update an interactive block's data (e.g. Outline checkboxes) in read mode. */
   onUpdateBlock?: (blockId: string, nextData: Record<string, any>) => void | Promise<void>;
+  /** Optional callback when a sidebar item (#tag, @person, location, emoji, phrase) is dropped onto a specific block (or null for a new block). */
+  onDropOnBlock?: (blockId: string | null, item: SidebarDropItem) => void | Promise<void>;
   highlight?: string;
 }
 
-export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, onUpdateBlock, highlight }: BlokNoteViewProps) {
+export default function BlokNoteView({
+  doc,
+  onTaskToggle,
+  onTaskToCard,
+  onUpdateBlock,
+  onDropOnBlock,
+  highlight,
+}: BlokNoteViewProps) {
   const [pendingIdx, setPendingIdx] = useState<number | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<string | "__new__" | null>(null);
+
+  const isSidebarDragEvent = (e: React.DragEvent): boolean => {
+    if (getActiveSidebarDragItem()) return true;
+    const types = Array.from(e.dataTransfer?.types || []);
+    return types.includes("application/json");
+  };
+
+  const resolveDroppedSidebarItem = (e: React.DragEvent): SidebarDropItem | null => {
+    const raw = e.dataTransfer?.getData("application/json") || "";
+    const parsed = parseSidebarDragPayload(raw);
+    const fallback = getActiveSidebarDragItem();
+    setActiveSidebarDragItem(null);
+    return parsed || fallback;
+  };
+
+  const activeDragPreview = dragOverTarget ? getActiveSidebarDragItem() : null;
 
   const byId = useMemo(() => {
     const map = new Map<string, OutputBlockData>();
@@ -1232,16 +1336,176 @@ export default function BlokNoteView({ doc, onTaskToggle, onTaskToCard, onUpdate
     }
   };
 
+  const topLevelBlocks = useMemo(
+    () => doc.blocks.map((block, idx) => ({ block, idx })).filter(({ block }) => !block.parent),
+    [doc.blocks]
+  );
+
+  const handleRemoveBlockToken = (block: OutputBlockData, tokenIdx: number) => {
+    if (!onUpdateBlock || !block.id) return;
+    const d: any = block.data || {};
+    const prevTokens: BlockMetaToken[] = Array.isArray(d.inkwellTokens) ? d.inkwellTokens : [];
+    const removed = prevTokens[tokenIdx];
+    const nextTokens = prevTokens.filter((_, i) => i !== tokenIdx);
+    const nextData: Record<string, any> = { inkwellTokens: nextTokens };
+    if (removed?.type === "location" && removed.id && Array.isArray(d.inkwellLocationIds)) {
+      const stillReferenced = nextTokens.some((t) => t.type === "location" && t.id === removed.id);
+      if (!stillReferenced) {
+        nextData.inkwellLocationIds = d.inkwellLocationIds.filter((id: string) => id !== removed.id);
+      }
+    }
+    void onUpdateBlock(block.id, nextData);
+  };
+
   return (
     <div
       className="prose-paper break-words [overflow-wrap:anywhere] [word-break:break-word] max-w-full"
       data-testid="markdown-view"
       data-blok-view="true"
     >
-      {doc.blocks.map((block, idx) => {
-        if (block.parent) return null;
-        return renderBlock(block, idx);
-      })}
+      {topLevelBlocks.length === 0 && onDropOnBlock ? (
+        <div
+          onDragOver={(e) => {
+            if (!isSidebarDragEvent(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "copy";
+            if (dragOverTarget !== "__new__") setDragOverTarget("__new__");
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setDragOverTarget((cur) => (cur === "__new__" ? null : cur));
+            }
+          }}
+          onDrop={(e) => {
+            const item = resolveDroppedSidebarItem(e);
+            setDragOverTarget(null);
+            if (!item) return;
+            e.preventDefault();
+            e.stopPropagation();
+            void onDropOnBlock(null, item);
+          }}
+          className={`rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground transition-colors ${
+            dragOverTarget === "__new__"
+              ? "border-primary bg-primary/10 text-foreground"
+              : "border-border/60 bg-muted/20"
+          }`}
+          data-testid="blok-empty-dropzone"
+        >
+          {dragOverTarget === "__new__"
+            ? `${activeDragPreview?.text || "Öğe"} yeni blok olarak eklenecek`
+            : "İçerik yok"}
+        </div>
+      ) : (
+        topLevelBlocks.map(({ block, idx }) => {
+          const blockId = block.id || `blk-${idx}`;
+          const rendered = renderBlock(block, idx);
+          if (!rendered) return null;
+
+          const d: any = block.data || {};
+          const tokens: BlockMetaToken[] = Array.isArray(d.inkwellTokens) ? d.inkwellTokens : [];
+
+          if (!onDropOnBlock) {
+            return (
+              <div key={blockId} data-blok-block-id={blockId}>
+                {rendered}
+                {tokens.length > 0 && (
+                  <BlockTokensBar
+                    tokens={tokens}
+                    onRemove={onUpdateBlock && block.id ? (ti) => handleRemoveBlockToken(block, ti) : undefined}
+                  />
+                )}
+              </div>
+            );
+          }
+
+          const isTarget = dragOverTarget === blockId;
+          return (
+            <div
+              key={blockId}
+              data-blok-block-id={blockId}
+              data-testid={`blok-block-${blockId}`}
+              onDragOver={(e) => {
+                if (!isSidebarDragEvent(e)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "copy";
+                if (dragOverTarget !== blockId) setDragOverTarget(blockId);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setDragOverTarget((cur) => (cur === blockId ? null : cur));
+                }
+              }}
+              onDrop={(e) => {
+                const item = resolveDroppedSidebarItem(e);
+                setDragOverTarget(null);
+                if (!item) return;
+                e.preventDefault();
+                e.stopPropagation();
+                void onDropOnBlock(block.id || null, item);
+              }}
+              className={`relative rounded-md transition-all duration-150 ${
+                isTarget
+                  ? "ring-2 ring-primary/70 bg-primary/[0.07] px-2 -mx-2 py-1"
+                  : ""
+              }`}
+            >
+              {isTarget && (
+                <span
+                  className="pointer-events-none absolute -top-2.5 right-2 z-10 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground shadow-xs"
+                  data-testid="blok-drop-hint"
+                >
+                  {activeDragPreview?.text ? `+ ${activeDragPreview.text}` : "Bu bloğa ekle"}
+                </span>
+              )}
+              {rendered}
+              {tokens.length > 0 && (
+                <BlockTokensBar
+                  tokens={tokens}
+                  onRemove={onUpdateBlock && block.id ? (ti) => handleRemoveBlockToken(block, ti) : undefined}
+                />
+              )}
+            </div>
+          );
+        })
+      )}
+
+      {/* Subtle new-block drop target below the last block (active only when dragging over it) */}
+      {topLevelBlocks.length > 0 && onDropOnBlock && (
+        <div
+          onDragOver={(e) => {
+            if (!isSidebarDragEvent(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "copy";
+            if (dragOverTarget !== "__new__") setDragOverTarget("__new__");
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setDragOverTarget((cur) => (cur === "__new__" ? null : cur));
+            }
+          }}
+          onDrop={(e) => {
+            const item = resolveDroppedSidebarItem(e);
+            setDragOverTarget(null);
+            if (!item) return;
+            e.preventDefault();
+            e.stopPropagation();
+            void onDropOnBlock(null, item);
+          }}
+          className={`mt-1 transition-all duration-150 rounded-md ${
+            dragOverTarget === "__new__"
+              ? "h-8 border border-dashed border-primary bg-primary/10 flex items-center justify-center text-[11px] font-medium text-primary"
+              : "h-2.5"
+          }`}
+          data-testid="blok-append-dropzone"
+        >
+          {dragOverTarget === "__new__"
+            ? `+ ${activeDragPreview?.text || "Öğe"} (yeni blok)`
+            : null}
+        </div>
+      )}
     </div>
   );
 }

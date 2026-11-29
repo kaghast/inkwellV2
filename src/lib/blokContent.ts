@@ -46,6 +46,104 @@ export interface RichTextSegment {
   };
 }
 
+export type SidebarDropItemType = "tag" | "person" | "location" | "sticker" | "phrase";
+
+export interface BlockMetaToken {
+  type: SidebarDropItemType;
+  label: string;
+  text: string;
+  id?: string;
+}
+
+export interface SidebarDropItem {
+  type: SidebarDropItemType;
+  label: string;
+  text: string;
+  id?: string;
+}
+
+let activeSidebarDragItem: SidebarDropItem | null = null;
+
+/** Track the currently dragged sidebar item so dragOver can highlight individual blocks reliably. */
+export function setActiveSidebarDragItem(item: SidebarDropItem | null): void {
+  activeSidebarDragItem = item;
+}
+
+export function getActiveSidebarDragItem(): SidebarDropItem | null {
+  return activeSidebarDragItem;
+}
+
+/** Build the canonical display/inline text for a sidebar drag item. */
+export function formatSidebarDropText(item: Pick<SidebarDropItem, "type" | "label" | "text">): string {
+  if (item.type === "tag") {
+    const clean = String(item.label || item.text || "").replace(/^#/, "").trim().toLowerCase();
+    return clean ? `#${clean}` : "";
+  }
+  if (item.type === "person") {
+    const clean = String(item.label || item.text || "").replace(/^@/, "").trim().toLowerCase();
+    return clean ? `@${clean}` : "";
+  }
+  if (item.type === "location") {
+    const clean = String(item.label || item.text || "").replace(/^📍\s*/, "").trim();
+    return clean ? `📍 ${clean}` : "";
+  }
+  return String(item.text || item.label || "").trim();
+}
+
+/** Parse a sidebar drag-and-drop JSON payload into a normalized SidebarDropItem. */
+export function parseSidebarDragPayload(rawJson: string): SidebarDropItem | null {
+  if (!rawJson || typeof rawJson !== "string") return null;
+  try {
+    const payload = JSON.parse(rawJson);
+    if (!payload || typeof payload !== "object") return null;
+    const rawType = String(payload.type || payload.filterType || "").toLowerCase();
+    if (
+      rawType !== "tag" &&
+      rawType !== "person" &&
+      rawType !== "location" &&
+      rawType !== "sticker" &&
+      rawType !== "phrase"
+    ) {
+      return null;
+    }
+    const type = rawType as SidebarDropItemType;
+    const rawName = payload.name || payload.label || payload.filterValue || payload.itemId || "";
+    const label = String(rawName).trim();
+    if (!label && !payload.content && !payload.phrase) return null;
+
+    if (type === "tag") {
+      const clean = label.replace(/^#/, "").trim().toLowerCase();
+      if (!clean) return null;
+      return { type, label: clean, text: `#${clean}`, id: payload.tag_id || payload.itemId };
+    }
+    if (type === "person") {
+      const clean = label.replace(/^@/, "").trim().toLowerCase();
+      if (!clean) return null;
+      return { type, label: clean, text: `@${clean}`, id: payload.person_id || payload.itemId };
+    }
+    if (type === "location") {
+      const clean = label.replace(/^📍\s*/, "").trim() || "Konum";
+      return {
+        type,
+        label: clean,
+        text: `📍 ${clean}`,
+        id: payload.location_id || payload.itemId,
+      };
+    }
+    if (type === "sticker") {
+      const content = String(payload.content || label).trim();
+      if (!content) return null;
+      return { type, label: label || content, text: content, id: payload.sticker_id || payload.itemId };
+    }
+    // phrase
+    const phraseText = String(payload.phrase || payload.content || label).trim();
+    if (!phraseText) return null;
+    return { type, label: label || phraseText, text: phraseText, id: payload.phrase_id || payload.itemId };
+  } catch {
+    return null;
+  }
+}
+
 let idCounter = 0;
 export function blokBlockId(prefix = "blk"): string {
   idCounter = (idCounter + 1) % 100000;
@@ -255,6 +353,7 @@ export function hasBlokContent(raw?: string | null): boolean {
     if (t === "code" && typeof d.code === "string" && d.code.trim()) return true;
     if (t === "table") return true;
     if (richTextToPlain(d.text).trim().length > 0) return true;
+    if (Array.isArray(d.inkwellTokens) && d.inkwellTokens.length > 0) return true;
     if (typeof d.caption === "string" && d.caption.trim().length > 0) return true;
     if (typeof d.title === "string" && d.title.trim().length > 0) return true;
   }
@@ -996,6 +1095,14 @@ export function blokToPlainText(
         break;
       }
     }
+
+    if (Array.isArray(d.inkwellTokens) && d.inkwellTokens.length > 0) {
+      const tokenText = d.inkwellTokens
+        .map((tok: any) => (tok && typeof tok.text === "string" ? tok.text.trim() : ""))
+        .filter(Boolean)
+        .join(" ");
+      if (tokenText) lines.push(tokenText);
+    }
   }
 
   if (includeComments && Array.isArray(doc.inkwellComments)) {
@@ -1186,6 +1293,14 @@ export function blokToMarkdown(raw?: string | null): string {
         break;
       }
     }
+
+    if (Array.isArray(d.inkwellTokens) && d.inkwellTokens.length > 0) {
+      const tokenLine = d.inkwellTokens
+        .map((tok: any) => (tok && typeof tok.text === "string" ? tok.text.trim() : ""))
+        .filter(Boolean)
+        .join(" ");
+      if (tokenLine) parts.push(tokenLine);
+    }
   }
 
   // Group consecutive list items tightly with single newline, others with blank line
@@ -1235,4 +1350,248 @@ export function appendTextToBlokContent(raw: string, addition: string): string {
   return marker >= 0
     ? `${raw.slice(0, marker).trimEnd()}\n\n${cleanAdd}\n\n${raw.slice(marker)}`
     : `${raw.trimEnd()}\n\n${cleanAdd}`;
+}
+
+/**
+ * Append a pure plain-text paragraph block directly into `doc.blocks`.
+ * Used when adding a comment to a note so every piece of content lives as a native block
+ * in plain text (no markdown parsing, no quote/comment wrappers).
+ */
+export function appendPlainTextBlockToBlokContent(
+  raw: string,
+  plainText: string,
+  contentMode?: string | null
+): string {
+  const cleaned = (plainText || "").replace(/\r\n/g, "\n").trim();
+  if (!cleaned) return raw || "";
+
+  const doc =
+    parseBlokContent(raw) ||
+    convertLegacyModeContentToBlokDoc(raw, contentMode);
+
+  // Split by blank lines into clean plain-text paragraph blocks (single newlines stay in block text)
+  const chunks = cleaned
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const newBlocks: OutputBlockData[] = (chunks.length > 0 ? chunks : [cleaned]).map((chunk) => ({
+    id: blokBlockId("p"),
+    type: "paragraph",
+    data: {
+      text: [{ text: chunk }],
+    },
+  }));
+
+  const merged: BlokDocument = {
+    ...doc,
+    time: Date.now(),
+    blocks: [...doc.blocks, ...newBlocks],
+  };
+
+  return serializeBlokContent(merged);
+}
+
+const INLINE_TEXT_BLOCK_TYPES = new Set([
+  "paragraph",
+  "header",
+  "list",
+  "quote",
+  "callout",
+  "toggle",
+]);
+
+function appendTokenToRichText(existing: unknown, tokenText: string): RichTextSegment[] {
+  const cleanToken = tokenText.trim();
+  if (!cleanToken) return Array.isArray(existing) ? (existing as RichTextSegment[]) : [];
+
+  let segments: RichTextSegment[];
+  if (Array.isArray(existing)) {
+    segments = existing
+      .map((s) => (typeof s === "string" ? { text: s } : ({ ...(s as RichTextSegment) })))
+      .filter((s) => s && typeof s.text === "string");
+  } else if (typeof existing === "string" && existing.trim()) {
+    segments = [{ text: existing.includes("<") ? stripHtmlTags(existing) : existing }];
+  } else {
+    segments = [];
+  }
+
+  const currentPlain = segments.map((s) => s.text).join("");
+  if (!currentPlain.trim()) {
+    return [{ text: cleanToken }];
+  }
+
+  const needsSpace = !/\s$/.test(currentPlain);
+  const suffix = (needsSpace ? " " : "") + cleanToken;
+
+  // Append onto the last unmarked segment if possible, otherwise push a clean segment
+  const last = segments[segments.length - 1];
+  if (last && (!last.marks || Object.keys(last.marks).length === 0)) {
+    segments[segments.length - 1] = { ...last, text: last.text + suffix };
+  } else {
+    segments.push({ text: suffix });
+  }
+  return segments;
+}
+
+/**
+ * Attach a sidebar item (#tag, @person, 📍 location, emoji/sticker, or phrase)
+ * directly onto a specific block inside a note (or create a new block if targetBlockId is null).
+ */
+export function applySidebarItemToBlock(
+  raw: string,
+  targetBlockId: string | null,
+  item: SidebarDropItem,
+  contentMode?: string | null
+): {
+  content: string;
+  blockId: string;
+  addedText: string;
+  locationId?: string;
+  alreadyPresent?: boolean;
+} {
+  const tokenText = formatSidebarDropText(item);
+  const doc =
+    parseBlokContent(raw) ||
+    convertLegacyModeContentToBlokDoc(raw, contentMode);
+
+  // Guarantee stable block IDs
+  const normalizedBlocks: OutputBlockData[] = doc.blocks.map((b) =>
+    b.id ? b : { ...b, id: blokBlockId() }
+  );
+
+  if (!tokenText) {
+    return {
+      content: serializeBlokContent({ ...doc, blocks: normalizedBlocks }),
+      blockId: targetBlockId || "",
+      addedText: "",
+    };
+  }
+
+  const locId = item.type === "location" && item.id ? String(item.id) : undefined;
+  const targetIdx = targetBlockId
+    ? normalizedBlocks.findIndex((b) => b.id === targetBlockId)
+    : -1;
+
+  if (targetIdx === -1) {
+    // No specific block targeted (empty note or explicit "new block" drop zone): create a new paragraph block
+    const newId = blokBlockId("p");
+    const newBlock: OutputBlockData = {
+      id: newId,
+      type: "paragraph",
+      data: {
+        text: [{ text: tokenText }],
+        ...(locId ? { inkwellLocationIds: [locId] } : {}),
+      },
+    };
+    const nextDoc: BlokDocument = {
+      ...doc,
+      time: Date.now(),
+      blocks: [...normalizedBlocks, newBlock],
+    };
+    return {
+      content: serializeBlokContent(nextDoc),
+      blockId: newId,
+      addedText: tokenText,
+      locationId: locId,
+    };
+  }
+
+  const target = normalizedBlocks[targetIdx];
+  const d: any = { ...(target.data || {}) };
+  let alreadyPresent = false;
+
+  const mergeLocationId = (dataObj: any) => {
+    if (!locId) return;
+    const prev: string[] = Array.isArray(dataObj.inkwellLocationIds)
+      ? dataObj.inkwellLocationIds.filter((x: unknown): x is string => typeof x === "string")
+      : [];
+    if (!prev.includes(locId)) {
+      dataObj.inkwellLocationIds = [...prev, locId];
+    }
+  };
+
+  if (INLINE_TEXT_BLOCK_TYPES.has(target.type)) {
+    const plain = richTextToPlain(d.text);
+    const shouldDedupe = item.type === "tag" || item.type === "person" || item.type === "location";
+    if (shouldDedupe && plain.toLowerCase().includes(tokenText.toLowerCase())) {
+      alreadyPresent = true;
+    } else {
+      d.text = appendTokenToRichText(d.text, tokenText);
+    }
+    mergeLocationId(d);
+  } else if (target.type === "reminder") {
+    const cur = String(d.text || "").trim();
+    const shouldDedupe = item.type === "tag" || item.type === "person" || item.type === "location";
+    if (shouldDedupe && cur.toLowerCase().includes(tokenText.toLowerCase())) {
+      alreadyPresent = true;
+    } else {
+      d.text = cur ? `${cur} ${tokenText}` : tokenText;
+    }
+    mergeLocationId(d);
+  } else {
+    // Visual / non-text block (drawing, mindmap, outline, image, file, timeslot, code, table, etc.)
+    const prevTokens: BlockMetaToken[] = Array.isArray(d.inkwellTokens)
+      ? d.inkwellTokens.map((t: BlockMetaToken) => ({ ...t }))
+      : [];
+    const shouldDedupe = item.type === "tag" || item.type === "person" || item.type === "location";
+    const exists =
+      shouldDedupe &&
+      prevTokens.some(
+        (t) =>
+          t.type === item.type &&
+          (t.text.toLowerCase() === tokenText.toLowerCase() || (locId && t.id === locId))
+      );
+    if (exists) {
+      alreadyPresent = true;
+    } else {
+      prevTokens.push({
+        type: item.type,
+        label: item.label,
+        text: tokenText,
+        ...(item.id ? { id: item.id } : {}),
+      });
+      d.inkwellTokens = prevTokens;
+    }
+    mergeLocationId(d);
+  }
+
+  const updatedBlocks = normalizedBlocks.map((b, i) =>
+    i === targetIdx ? { ...b, data: d } : b
+  );
+
+  return {
+    content: serializeBlokContent({
+      ...doc,
+      time: Date.now(),
+      blocks: updatedBlocks,
+    }),
+    blockId: target.id || "",
+    addedText: tokenText,
+    locationId: locId,
+    alreadyPresent,
+  };
+}
+
+/** Extract all location IDs attached to any block inside a note (via inkwellLocationIds or inkwellTokens). */
+export function extractBlockLocationIds(raw?: string | null): string[] {
+  const doc = parseBlokContent(raw);
+  if (!doc) return [];
+  const ids = new Set<string>();
+  for (const b of doc.blocks) {
+    const d: any = b.data || {};
+    if (Array.isArray(d.inkwellLocationIds)) {
+      for (const id of d.inkwellLocationIds) {
+        if (typeof id === "string" && id.trim()) ids.add(id.trim());
+      }
+    }
+    if (Array.isArray(d.inkwellTokens)) {
+      for (const tok of d.inkwellTokens) {
+        if (tok && tok.type === "location" && typeof tok.id === "string" && tok.id.trim()) {
+          ids.add(tok.id.trim());
+        }
+      }
+    }
+  }
+  return Array.from(ids);
 }

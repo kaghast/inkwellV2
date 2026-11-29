@@ -45,6 +45,7 @@ import api, { formatApiError } from "@/lib/api";
 import { toast } from "sonner";
 import type { Tag, Person, LocationItem, ItemGroup, StickerItem, PhraseItem } from "@/types";
 import LocationPicker from "@/components/LocationPicker";
+import { setActiveSidebarDragItem, type SidebarDropItem } from "@/lib/blokContent";
 
 export type RowFilterType = "tag" | "person" | "location" | "sticker" | "phrase";
 export type SidebarTab = "tags" | "people" | "locations" | "stickers" | "phrases";
@@ -238,10 +239,26 @@ function EditableRow({
           },
         };
 
+        const dragItem: SidebarDropItem = {
+          type: filterType,
+          label:
+            filterType === "tag"
+              ? label.replace(/^#/, "").trim().toLowerCase()
+              : filterType === "person"
+              ? label.replace(/^@/, "").trim().toLowerCase()
+              : label,
+          text: textPayload,
+          id: itemId,
+        };
+        setActiveSidebarDragItem(dragItem);
+
         e.dataTransfer.setData("application/json", JSON.stringify(payload));
         e.dataTransfer.setData("text/plain", textPayload);
         e.dataTransfer.effectAllowed = "copyMove";
         onDragStart?.(e);
+      }}
+      onDragEnd={() => {
+        setActiveSidebarDragItem(null);
       }}
       className={`group flex items-center justify-between px-2 py-1.5 rounded-md text-xs transition-all cursor-grab active:cursor-grabbing select-none ${
         isActive

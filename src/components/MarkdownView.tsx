@@ -13,7 +13,12 @@ import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import TimeSlotCard from "@/components/TimeSlotCard";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
 import BlokNoteView from "@/components/blok/BlokNoteView";
-import { convertLegacyModeContentToBlokDoc, parseBlokContent } from "@/lib/blokContent";
+import {
+  convertLegacyModeContentToBlokDoc,
+  createEmptyBlokDoc,
+  parseBlokContent,
+  type SidebarDropItem,
+} from "@/lib/blokContent";
 import {
   Dialog,
   DialogContent,
@@ -629,6 +634,8 @@ interface Props {
   onTaskToCard?: (index: number) => void | Promise<void>;
   /** Optional callback to persist interactive block updates (e.g. Outline block checkboxes). */
   onUpdateBlock?: (blockId: string, nextData: Record<string, any>) => void | Promise<void>;
+  /** Optional callback when a sidebar item is dropped directly onto a block (or null for a new block). */
+  onDropOnBlock?: (blockId: string | null, item: SidebarDropItem) => void | Promise<void>;
   /** Optional legacy content_mode hint for unmigrated visual notes. */
   contentMode?: string | null;
   highlight?: string;
@@ -666,14 +673,22 @@ function isolateLinkLines(md: string): string {
   return out.join("\n");
 }
 
-export default function MarkdownView({ content, onTaskToggle, onTaskToCard, onUpdateBlock, contentMode, highlight }: Props) {
+export default function MarkdownView({
+  content,
+  onTaskToggle,
+  onTaskToCard,
+  onUpdateBlock,
+  onDropOnBlock,
+  contentMode,
+  highlight,
+}: Props) {
   const blokDoc = useMemo(() => {
+    if (!content || !content.trim()) {
+      return createEmptyBlokDoc();
+    }
     const parsed = parseBlokContent(content);
     if (parsed) return parsed;
-    if (contentMode === "drawing" || contentMode === "mindmap" || contentMode === "outline") {
-      return convertLegacyModeContentToBlokDoc(content, contentMode);
-    }
-    return null;
+    return convertLegacyModeContentToBlokDoc(content, contentMode);
   }, [content, contentMode]);
 
   const displayContent = useMemo(() => {
@@ -728,6 +743,7 @@ export default function MarkdownView({ content, onTaskToggle, onTaskToCard, onUp
         onTaskToggle={onTaskToggle}
         onTaskToCard={onTaskToCard}
         onUpdateBlock={onUpdateBlock}
+        onDropOnBlock={onDropOnBlock}
         highlight={highlight}
       />
     );

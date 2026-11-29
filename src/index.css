@@ -445,5 +445,15 @@ html { transition: background-color 0.2s ease; }
   margin: 0.35rem 0;
 }
 
+/* Block-level drag-and-drop highlight when dragging sidebar items onto a specific Blok block */
+.inkwell-blok-shell .inkwell-blok-drop-target {
+  outline: 2px solid hsl(var(--primary) / 0.7);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+  background-color: hsl(var(--primary) / 0.07);
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+
 
 
