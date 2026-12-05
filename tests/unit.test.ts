@@ -1265,3 +1265,36 @@ describe("timelog report aggregation", () => {
     assert.deepEqual(niceMinuteTicks(50), [0, 15, 30, 45, 60]);
   });
 });
+describe("drawing blocks (Excalidraw scenes)", () => {
+  test("reads an Excalidraw scene as is", async () => {
+    const { parseDrawingRaw, liveElementCount, EMPTY_SCENE_RAW } = await import("../src/lib/drawingScene");
+    const empty = parseDrawingRaw(EMPTY_SCENE_RAW);
+    assert.equal(empty.legacy, false);
+    assert.equal(liveElementCount(empty), 0);
+    const scene = parseDrawingRaw(JSON.stringify({ type: "excalidraw", elements: [{ id: "a", type: "rectangle" }, { id: "b", type: "text", isDeleted: true }], appState: { viewBackgroundColor: "#fff" }, files: {} }));
+    assert.equal(scene.elements.length, 2);
+    assert.equal(liveElementCount(scene), 1);
+    assert.equal(scene.appState.viewBackgroundColor, "#fff");
+    assert.equal(parseDrawingRaw("not json").elements.length, 0);
+  });
+
+  test("converts drawings from the former canvas tool", async () => {
+    const { parseDrawingRaw } = await import("../src/lib/drawingScene");
+    const scene = parseDrawingRaw(JSON.stringify({ version: 1, elements: [
+      { id: "p", type: "pencil", x: 0, y: 0, width: 0, height: 0, strokeColor: "#f00", strokeWidth: 3, points: [{ x: 10, y: 20, p: 0.4 }, { x: 30, y: 25 }] },
+      { id: "r", type: "rectangle", x: 50, y: 60, width: -20, height: 10, strokeColor: "#00f", fillColor: "#ccf", fillStyle: "solid", strokeWidth: 2 },
+      { id: "a", type: "arrow", x: 5, y: 5, width: 40, height: -10, strokeColor: "#000", strokeWidth: 2 },
+      { id: "s", type: "sticky", x: 100, y: 100, width: 120, height: 80, strokeColor: "#000", strokeWidth: 1, text: "Not" },
+    ] }));
+    assert.equal(scene.legacy, true);
+    assert.deepEqual(scene.elements.map((e) => e.type), ["freedraw", "rectangle", "arrow", "rectangle", "text"]);
+    const [pen, rect, arrow, sticky, stickyText] = scene.elements;
+    assert.deepEqual([pen.x, pen.y, pen.points], [10, 20, [[0, 0], [20, 5]]]);
+    assert.deepEqual(pen.pressures, [0.4, 0.5]);
+    assert.deepEqual([rect.x, rect.width, rect.backgroundColor], [30, 20, "#ccf"]);
+    assert.deepEqual(arrow.points, [[0, 0], [40, -10]]);
+    assert.equal(arrow.endArrowhead, "arrow");
+    assert.equal(sticky.backgroundColor, "#ffec99");
+    assert.deepEqual([stickyText.text, stickyText.x, stickyText.y], ["Not", 112, 112]);
+  });
+});

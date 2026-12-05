@@ -42,7 +42,7 @@ import {
 } from "@/lib/blokContent";
 import { isGmap, isYoutube, extractYoutubeId } from "@/lib/blocks";
 import TimeSlotCard from "@/components/TimeSlotCard";
-import DrawingViewer from "@/components/drawing/DrawingViewer";
+import { DrawingView } from "@/components/drawing/DrawingBlock";
 import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import OutlineViewer from "@/components/outline/OutlineViewer";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
@@ -1308,7 +1308,7 @@ export default function BlokNoteView({
       case "drawing":
         return (
           <div key={key} className="my-2.5 not-prose">
-            <DrawingViewer content={"```drawing\n" + String(d.raw || "{}") + "\n```"} height={240} />
+            <DrawingView raw={String(d.raw || "{}")} height={240} />
           </div>
         );
 

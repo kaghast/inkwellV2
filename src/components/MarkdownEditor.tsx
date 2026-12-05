@@ -126,8 +126,8 @@ const MOBILE_BLOCK_CATALOG: MobileBlockCatalogItem[] = [
   {
     id: "drawing",
     type: "drawing",
-    label: "Çizim (Kalem)",
-    description: "Apple Pencil, S-Pen veya parmakla serbest çizim",
+    label: "Çizim (Excalidraw)",
+    description: "Şekil, ok, metin ve kalemle serbest çizim",
     group: "visual",
     icon: PenTool,
   },

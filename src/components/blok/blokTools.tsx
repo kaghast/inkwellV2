@@ -51,8 +51,8 @@ import { API } from "@/lib/api";
 import { uploadImage, uploadFile } from "@/lib/uploads";
 import TimeSlotCard from "@/components/TimeSlotCard";
 import { calculateDuration, TIME_SLOT_PRESET_COLORS, type TimeSlotData } from "@/lib/timeslot";
-import DrawingViewer from "@/components/drawing/DrawingViewer";
-import DrawingEditor from "@/components/drawing/DrawingEditor";
+import { DrawingEditorPanel, DrawingView } from "@/components/drawing/DrawingBlock";
+import { EMPTY_SCENE_RAW, liveElementCount, parseDrawingRaw } from "@/lib/drawingScene";
 import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import MindmapEditor from "@/components/mindmap/MindmapEditor";
 import OutlineViewer from "@/components/outline/OutlineViewer";
@@ -283,94 +283,37 @@ type RawEmbedData = {
   raw: string;
 };
 
-const DEFAULT_DRAWING_RAW = '{\n  "version": 1,\n  "elements": [],\n  "gridMode": "dots"\n}';
-
 export const InkwellDrawingBlock = createReactBlock<RawEmbedData>({
   type: "drawing",
   toolbox: {
     title: "Çizim",
     icon: <PenTool className="w-4 h-4" />,
-    searchTerms: ["drawing", "çizim", "eskiz", "canvas", "şema", "sketch", "whiteboard", "kalem", "pencil"],
+    searchTerms: ["drawing", "çizim", "eskiz", "canvas", "şema", "sketch", "whiteboard", "kalem", "pencil", "excalidraw", "diyagram"],
   },
   propSchema: {
-    raw: { default: DEFAULT_DRAWING_RAW },
+    raw: { default: EMPTY_SCENE_RAW },
   },
   component: ({ data, commit, readOnly }) => {
-    const isFreshEmpty = (() => {
-      try {
-        const parsed = JSON.parse(data.raw || "{}");
-        return !Array.isArray(parsed.elements) || parsed.elements.length === 0;
-      } catch {
-        return false;
-      }
-    })();
-    const [editing, setEditing] = useState(!readOnly && isFreshEmpty);
-    const [fullScreen, setFullScreen] = useState(false);
-    const fenced = "```drawing\n" + (data.raw || "{}") + "\n```";
-    const responsiveHeight =
-      typeof window !== "undefined" && window.innerWidth < 640 ? 320 : 420;
+    // A new (empty) drawing opens straight into the editor
+    const [editing, setEditing] = useState(() => !readOnly && liveElementCount(parseDrawingRaw(data.raw)) === 0);
+    const small = typeof window !== "undefined" && window.innerWidth < 640;
 
     if (readOnly || !editing) {
       return (
-        <div
-          className="my-2.5 group relative inkwell-custom-block"
-          contentEditable={false}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <DrawingViewer
-            content={fenced}
-            onEdit={readOnly ? undefined : () => setEditing(true)}
-            height={typeof window !== "undefined" && window.innerWidth < 640 ? 240 : 280}
-          />
+        <div className="my-2.5 inkwell-custom-block" contentEditable={false} onPointerDown={(e) => e.stopPropagation()}>
+          <DrawingView raw={data.raw || EMPTY_SCENE_RAW} height={small ? 220 : 280} onEdit={readOnly ? undefined : () => setEditing(true)} />
         </div>
       );
     }
 
     return (
-      <div
-        className="my-2.5 rounded-xl border border-border bg-card overflow-hidden inkwell-custom-block"
-        contentEditable={false}
-        onKeyDown={(e) => e.stopPropagation()}
-        onPointerDown={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-border/70 bg-secondary/40 text-xs">
-          <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground truncate">
-            <PenTool className="w-3.5 h-3.5 shrink-0" />
-            <span>Çizim</span>
-          </span>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setFullScreen(true)}
-              className="min-h-[36px] sm:min-h-[28px] inline-flex items-center gap-1 px-2.5 text-xs rounded-md border border-border bg-background text-foreground hover:bg-secondary cursor-pointer whitespace-nowrap"
-            >
-              Tam Ekran
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setFullScreen(false);
-                setEditing(false);
-              }}
-              className="min-h-[36px] sm:min-h-[28px] inline-flex items-center gap-1 px-3 text-xs rounded-md bg-foreground text-background hover:opacity-90 cursor-pointer whitespace-nowrap"
-            >
-              <Check className="w-3.5 h-3.5" /> Bitti
-            </button>
-          </div>
-        </div>
-        <div className="p-1.5 sm:p-2">
-          <DrawingEditor
-            initialContent={fenced}
-            onChange={(nextMd) => {
-              const cleaned = nextMd.replace(/^```drawing\s*\n?/i, "").replace(/\n?```\s*$/, "");
-              commit({ raw: cleaned });
-            }}
-            height={responsiveHeight}
-            isFullFocus={fullScreen}
-            onToggleFullFocus={() => setFullScreen((f) => !f)}
-          />
-        </div>
+      <div className="inkwell-custom-block">
+        <DrawingEditorPanel
+          raw={data.raw || EMPTY_SCENE_RAW}
+          height={small ? 380 : 480}
+          onChange={(raw) => commit({ raw })}
+          onDone={() => setEditing(false)}
+        />
       </div>
     );
   },

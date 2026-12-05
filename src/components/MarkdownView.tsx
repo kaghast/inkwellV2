@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { isGmap, isYoutube, extractYoutubeId } from "@/lib/blocks";
 import { highlightText } from "@/lib/highlight";
 import { bulletLineMap, taskLineIndexMap, toggleTaskInMarkdown, type BulletInfo, type Signifier, type TaskState } from "@/lib/tasks";
-import DrawingViewer from "@/components/drawing/DrawingViewer";
+import { DrawingView } from "@/components/drawing/DrawingBlock";
 import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import TimeSlotCard from "@/components/TimeSlotCard";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
@@ -489,10 +489,9 @@ function CodeRenderer(props: any) {
       else if (React.isValidElement(c)) walk((c as any).props?.children);
     };
     walk(props.children);
-    const drawingMd = "```drawing\n" + raw.trim() + "\n```";
     return (
       <div className="my-2 not-prose">
-        <DrawingViewer content={drawingMd} height={220} />
+        <DrawingView raw={raw.trim()} height={220} />
       </div>
     );
   }
