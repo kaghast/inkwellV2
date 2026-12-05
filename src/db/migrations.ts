@@ -380,6 +380,17 @@ const DDL_STEPS: Array<{ id: string; statements: string[] }> = [
        )`,
     ],
   },
+  {
+    // Home space (çalışma alanı) of sidebar items. NULL = the owner's default space.
+    id: "2026_12_05_015_item_space_ids",
+    statements: [
+      `ALTER TABLE tags ADD COLUMN IF NOT EXISTS space_id TEXT`,
+      `ALTER TABLE people ADD COLUMN IF NOT EXISTS space_id TEXT`,
+      `ALTER TABLE stickers ADD COLUMN IF NOT EXISTS space_id TEXT`,
+      `ALTER TABLE phrases ADD COLUMN IF NOT EXISTS space_id TEXT`,
+      `ALTER TABLE areas ADD COLUMN IF NOT EXISTS space_id TEXT`,
+    ],
+  },
 ];
 
 function lit(value: string): string {

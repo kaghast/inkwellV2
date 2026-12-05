@@ -96,7 +96,8 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const { data } = await api.get<Note[]>("/notes");
+      // Reminders fire for every çalışma alanı, not only the selected one
+      const { data } = await api.get<Note[]>("/notes", { params: { space_id: "all" } });
       if (!Array.isArray(data)) return;
 
       const readSet = getStoredSet(STORAGE_READ_KEY);

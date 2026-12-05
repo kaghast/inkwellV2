@@ -39,6 +39,7 @@ import {
 import { toast } from "sonner";
 import CaptureBar from "@/components/capture/CaptureBar";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { ALL_SPACES_ID } from "@/lib/activeSpace";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useReminders } from "@/contexts/ReminderContext";
@@ -70,8 +71,24 @@ export default function AppMenubar({
   const { user, logout } = useAuth();
   const { theme, toggle } = useTheme();
   const { reminders, unreadCount, markAsRead, markAllAsRead } = useReminders();
-  const { inbox, openPalette, spaces, activeSpace, activeSpaceId, setActiveSpaceId } = useWorkspace();
+  const { inbox, openPalette, spaces, activeSpace, activeSpaceId, setActiveSpaceId, allSpaces } = useWorkspace();
   const activeSpaces = spaces.filter((s) => !s.archived);
+  const totalObjects = activeSpaces.reduce((sum, s) => sum + (s.object_count || 0), 0);
+  const selectedSpaceId = allSpaces ? ALL_SPACES_ID : activeSpaceId;
+  const scopeLabel = allSpaces ? "Tüm çalışma alanları" : activeSpace?.name || "Çalışma alanı";
+  const chooseSpace = (id: string) => {
+    if (id === selectedSpaceId) return;
+    if (id === ALL_SPACES_ID) {
+      setActiveSpaceId(ALL_SPACES_ID);
+      toast.success("Tüm çalışma alanları gösteriliyor");
+      return;
+    }
+    const found = activeSpaces.find((s) => s.space_id === id);
+    if (found) {
+      setActiveSpaceId(found.space_id);
+      toast.success(`Aktif çalışma alanı: ${found.name}`);
+    }
+  };
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigate = useNavigate();
@@ -238,14 +255,18 @@ export default function AppMenubar({
                   <button
                     type="button"
                     data-testid="header-workspace-switcher"
-                    title={`Aktif çalışma alanı: ${activeSpace?.name || "Çalışma alanı"}`}
+                    title={allSpaces ? "Tüm çalışma alanları gösteriliyor" : `Aktif çalışma alanı: ${scopeLabel}`}
                     className="flex items-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-lg border border-border/80 bg-card/80 hover:bg-muted/70 hover:border-border text-xs font-medium text-foreground transition-colors cursor-pointer max-w-[116px] sm:max-w-[160px]"
                   >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: activeSpace?.color || "#6366f1" }}
-                    />
-                    <span className="truncate">{activeSpace?.name || "Çalışma alanı"}</span>
+                    {allSpaces ? (
+                      <Layers className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    ) : (
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: activeSpace?.color || "#6366f1" }}
+                      />
+                    )}
+                    <span className="truncate">{scopeLabel}</span>
                     <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                   </button>
                 </DropdownMenuTrigger>
@@ -254,18 +275,24 @@ export default function AppMenubar({
                     <Layers className="w-3.5 h-3.5" /> Çalışma Alanları
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => chooseSpace(ALL_SPACES_ID)}
+                    data-testid="header-workspace-option-all"
+                    className={`cursor-pointer flex items-center gap-2 ${allSpaces ? "bg-primary/10 text-primary font-semibold" : ""}`}
+                  >
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span className="flex-1 truncate">Tüm çalışma alanları</span>
+                    <span className="text-[10px] font-mono text-muted-foreground">{totalObjects}</span>
+                    {allSpaces && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <div className="max-h-64 overflow-y-auto">
                     {activeSpaces.map((s) => {
-                      const selected = s.space_id === activeSpaceId;
+                      const selected = !allSpaces && s.space_id === activeSpaceId;
                       return (
                         <DropdownMenuItem
                           key={s.space_id}
-                          onClick={() => {
-                            if (!selected) {
-                              setActiveSpaceId(s.space_id);
-                              toast.success(`Aktif çalışma alanı: ${s.name}`);
-                            }
-                          }}
+                          onClick={() => chooseSpace(s.space_id)}
                           data-testid={`header-workspace-option-${s.space_id}`}
                           className={`cursor-pointer flex items-center gap-2 ${selected ? "bg-primary/10 text-primary font-semibold" : ""}`}
                         >
@@ -588,18 +615,12 @@ export default function AppMenubar({
                   </button>
                 </div>
                 <select
-                  value={activeSpaceId || ""}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    const found = activeSpaces.find((s) => s.space_id === nextId);
-                    if (found) {
-                      setActiveSpaceId(found.space_id);
-                      toast.success(`Aktif çalışma alanı: ${found.name}`);
-                    }
-                  }}
+                  value={selectedSpaceId || ""}
+                  onChange={(e) => chooseSpace(e.target.value)}
                   aria-label="Aktif çalışma alanı"
                   className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none"
                 >
+                  <option value={ALL_SPACES_ID}>Tüm çalışma alanları ({totalObjects})</option>
                   {activeSpaces.map((s) => (
                     <option key={s.space_id} value={s.space_id}>
                       {s.name} ({s.object_count})

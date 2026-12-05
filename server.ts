@@ -38,7 +38,7 @@ const needsWrite = (need: string) => need !== "read";
 const canWriteRole = (role: string, need: string) =>
   need === "delete" ? ["owner", "admin"].includes(role) : ["owner", "admin", "editor"].includes(role);
 import { initSecrets, encryptSecret, decryptSecret } from "./server/lib/secrets";
-import { backfillPersonalWorkspaces, resolveTargetSpace, AccessError } from "./server/services/workspaces";
+import { backfillPersonalWorkspaces, resolveTargetSpace, AccessError, resolveSpaceScope, isHomeSpace, itemSpaceFor, ALL_SPACES, ensurePersonalWorkspace } from "./server/services/workspaces";
 import { backfillWikilinkRelations, syncWikilinkRelations } from "./server/services/relations";
 import { configureCapture, recoverCaptures } from "./server/services/capture";
 import { recordEvent } from "./server/services/analytics";
@@ -2347,6 +2347,7 @@ function serializeArea(a: AreaRow, noteCount = 0) {
     order_index: a.orderIndex,
     archived: Boolean(a.archived),
     note_count: noteCount,
+    space_id: a.spaceId || null,
     created_at: a.createdAt.toISOString(),
     updated_at: a.updatedAt.toISOString(),
   };
@@ -2403,11 +2404,30 @@ async function areaNoteCounts(userId: string): Promise<Record<string, number>> {
 api.get("/areas", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   try {
-    const [rows, counts] = await Promise.all([
+    const [rows, allCounts, scope] = await Promise.all([
       db.select().from(areas).where(eq(areas.userId, userId)),
       areaNoteCounts(userId),
+      resolveSpaceScope(userId, req.query.space_id),
     ]);
-    const list = (rows as AreaRow[])
+    let visible = rows as AreaRow[];
+    let counts = allCounts;
+    if (scope) {
+      // Areas of this çalışma alanı, areas its notes use, and their parents (keeps the tree whole)
+      const byId = new Map(visible.map((a) => [a.areaId, a]));
+      const keep = new Set<string>();
+      for (const a of visible) {
+        if (!isHomeSpace(scope, a.spaceId) && !scope.usedAreaIds.has(a.areaId)) continue;
+        keep.add(a.areaId);
+        let parent = a.parentId ? byId.get(a.parentId) : undefined;
+        while (parent && !keep.has(parent.areaId)) {
+          keep.add(parent.areaId);
+          parent = parent.parentId ? byId.get(parent.parentId) : undefined;
+        }
+      }
+      visible = visible.filter((a) => keep.has(a.areaId));
+      counts = scope.areaCounts;
+    }
+    const list = visible
       .sort((a, b) => a.orderIndex - b.orderIndex || a.name.localeCompare(b.name, "tr"))
       .map((a) => serializeArea(a, counts[a.areaId] || 0));
     res.json(list);
@@ -2418,7 +2438,7 @@ api.get("/areas", authMiddleware, async (req: AuthRequest, res: Response) => {
 
 api.post("/areas", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
-  const { name, parent_id, color, description } = req.body || {};
+  const { name, parent_id, color, description, space_id } = req.body || {};
   const cleanName = typeof name === "string" ? name.trim() : "";
   if (!cleanName) {
     return res.status(400).json({ detail: "Alan adı zorunludur" });
@@ -2439,6 +2459,7 @@ api.post("/areas", authMiddleware, async (req: AuthRequest, res: Response) => {
     await db.insert(areas).values({
       areaId,
       userId,
+      spaceId: await itemSpaceFor(userId, space_id),
       parentId,
       name: cleanName,
       description: typeof description === "string" ? description.trim() || null : null,
@@ -2717,8 +2738,9 @@ api.post("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
   const tagsArr = extractTags(noteContent);
   const peopleArr = extractPeople(noteContent);
 
-  await ensureTags(userId, tagsArr);
-  await ensurePeople(userId, peopleArr);
+  const itemSpace = await itemSpaceFor(userId, req.body?.space_id);
+  await ensureTags(userId, tagsArr, itemSpace);
+  await ensurePeople(userId, peopleArr, itemSpace);
 
   const noteId = genId("note");
   const noteTitle = (title || "").trim();
@@ -2855,7 +2877,8 @@ api.get("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
 
   try {
     const items = await db.select().from(notes).where(eq(notes.userId, userId)).orderBy(desc(notes.createdAt));
-    const totalUserNotes = items.length;
+    // Total of the selected çalışma alanı ("all" = every note of the user)
+    let totalUserNotes = items.length;
 
     let filtered = items.map((n) => ({
       note_id: n.noteId,
@@ -2925,8 +2948,10 @@ api.get("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
     }
 
     const spaceFilter = req.query.space_id;
-    if (spaceFilter && typeof spaceFilter === "string") {
-      filtered = filtered.filter((n) => n.space_id === spaceFilter);
+    if (spaceFilter && typeof spaceFilter === "string" && spaceFilter !== ALL_SPACES) {
+      const ctx = await ensurePersonalWorkspace(userId);
+      filtered = filtered.filter((n) => (n.space_id || ctx.defaultSpaceId) === spaceFilter);
+      totalUserNotes = items.filter((n) => (n.spaceId || ctx.defaultSpaceId) === spaceFilter).length;
     }
 
     const areaFilter = req.query.area_id;
@@ -3274,8 +3299,8 @@ api.put("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Respons
     const tagsArr = extractTags(noteContent);
     const peopleArr = extractPeople(noteContent);
 
-    await ensureTags(userId, tagsArr);
-    await ensurePeople(userId, peopleArr);
+    await ensureTags(userId, tagsArr, current.spaceId || null);
+    await ensurePeople(userId, peopleArr, current.spaceId || null);
 
 
     const effectiveNoteTypeId = note_type_id !== undefined
@@ -3671,6 +3696,7 @@ function serializeTagRow(t: typeof tags.$inferSelect) {
     custom_field: normalizeTagCustomField(tagType, t.customField),
     color: t.color || null,
     archived: Boolean(t.archived),
+    space_id: t.spaceId || null,
     created_at: t.createdAt.toISOString(),
   };
 }
@@ -3680,8 +3706,14 @@ api.get("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
   const q = req.query.q ? String(req.query.q).toLowerCase() : "";
   const typeFilter = req.query.tag_type ? String(req.query.tag_type).toLowerCase() : "";
   try {
-    const items = await db.select().from(tags).where(eq(tags.userId, userId));
-    let filtered = items.map(serializeTagRow);
+    const [items, scope] = await Promise.all([
+      db.select().from(tags).where(eq(tags.userId, userId)),
+      resolveSpaceScope(userId, req.query.space_id),
+    ]);
+    let filtered = (scope
+      ? items.filter((t) => isHomeSpace(scope, t.spaceId) || scope.usedTags.has(t.name.toLowerCase()))
+      : items
+    ).map(serializeTagRow);
     if (typeFilter && (TAG_TYPES as readonly string[]).includes(typeFilter)) {
       filtered = filtered.filter((t) => t.tag_type === typeFilter);
     }
@@ -3697,7 +3729,7 @@ api.get("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
 
 api.post("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
-  const { name, group_id, tag_type, custom_field, color } = req.body || {};
+  const { name, group_id, tag_type, custom_field, color, space_id } = req.body || {};
 
   const cleanName = normalizeTagName(String(name || ""));
   if (!cleanName || cleanName.length > 64) {
@@ -3729,6 +3761,7 @@ api.post("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
       .values({
         tagId,
         userId,
+        spaceId: await itemSpaceFor(userId, space_id),
         name: cleanName,
         groupId: group_id || null,
         tagType: resolvedType,
@@ -3835,12 +3868,19 @@ api.get("/people", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const q = req.query.q ? String(req.query.q).toLowerCase() : "";
   try {
-    const items = await db.select().from(people).where(eq(people.userId, userId));
-    let filtered = items.map((p) => ({
+    const [items, scope] = await Promise.all([
+      db.select().from(people).where(eq(people.userId, userId)),
+      resolveSpaceScope(userId, req.query.space_id),
+    ]);
+    let filtered = (scope
+      ? items.filter((p) => isHomeSpace(scope, p.spaceId) || scope.usedPeople.has(p.name.toLowerCase()))
+      : items
+    ).map((p) => ({
       person_id: p.personId,
       user_id: p.userId,
       name: p.name,
       group_id: p.groupId,
+      space_id: p.spaceId || null,
       created_at: p.createdAt.toISOString(),
     }));
     if (q) {
@@ -4028,8 +4068,13 @@ api.get("/stickers", authMiddleware, async (req: AuthRequest, res: Response) => 
   const userId = req.user!.userId;
   const q = req.query.q ? String(req.query.q).toLowerCase() : "";
   try {
-    const items = await db.select().from(stickers).where(eq(stickers.userId, userId)).orderBy(desc(stickers.createdAt));
+    const [all, scope] = await Promise.all([
+      db.select().from(stickers).where(eq(stickers.userId, userId)).orderBy(desc(stickers.createdAt)),
+      resolveSpaceScope(userId, req.query.space_id),
+    ]);
+    const items = scope ? all.filter((s) => isHomeSpace(scope, s.spaceId)) : all;
     let filtered = items.map((s: any) => ({
+      space_id: s.spaceId || null,
       sticker_id: s.stickerId,
       user_id: s.userId,
       name: s.name,
@@ -4049,7 +4094,7 @@ api.get("/stickers", authMiddleware, async (req: AuthRequest, res: Response) => 
 
 api.post("/stickers", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
-  const { name, content, type, group_id } = req.body || {};
+  const { name, content, type, group_id, space_id } = req.body || {};
 
   if (!name || !name.trim()) {
     return res.status(400).json({ detail: "Sticker veya emoji adı zorunludur" });
@@ -4063,6 +4108,7 @@ api.post("/stickers", authMiddleware, async (req: AuthRequest, res: Response) =>
     await db.insert(stickers).values({
       stickerId,
       userId,
+      spaceId: await itemSpaceFor(userId, space_id),
       name: name.trim(),
       content: content.trim(),
       type: type || "emoji",
@@ -4137,8 +4183,13 @@ api.get("/phrases", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const q = req.query.q ? String(req.query.q).toLowerCase() : "";
   try {
-    const items = await db.select().from(phrases).where(eq(phrases.userId, userId)).orderBy(desc(phrases.createdAt));
+    const [all, scope] = await Promise.all([
+      db.select().from(phrases).where(eq(phrases.userId, userId)).orderBy(desc(phrases.createdAt)),
+      resolveSpaceScope(userId, req.query.space_id),
+    ]);
+    const items = scope ? all.filter((p) => isHomeSpace(scope, p.spaceId)) : all;
     let filtered = items.map((p: any) => ({
+      space_id: p.spaceId || null,
       phrase_id: p.phraseId,
       user_id: p.userId,
       name: p.name,
@@ -4157,7 +4208,7 @@ api.get("/phrases", authMiddleware, async (req: AuthRequest, res: Response) => {
 
 api.post("/phrases", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
-  const { name, phrase, group_id } = req.body || {};
+  const { name, phrase, group_id, space_id } = req.body || {};
 
   if (!name || !name.trim()) {
     return res.status(400).json({ detail: "Anahtar sözcük / başlık zorunludur" });
@@ -4174,6 +4225,7 @@ api.post("/phrases", authMiddleware, async (req: AuthRequest, res: Response) => 
     await db.insert(phrases).values({
       phraseId,
       userId,
+      spaceId: await itemSpaceFor(userId, space_id),
       name: name.trim(),
       phrase: phrase.trim(),
       groupId: group_id || null,

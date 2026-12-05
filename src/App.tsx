@@ -34,15 +34,20 @@ import HabitsPage from "@/pages/journal/HabitsPage";
 import BulletsPage from "@/pages/journal/BulletsPage";
 import CommandPalette from "@/components/CommandPalette";
 import TemplateDialog from "@/components/TemplateDialog";
-import { WorkspaceProvider } from "@/contexts/WorkspaceContext";
+import { WorkspaceProvider, useWorkspace } from "@/contexts/WorkspaceContext";
+
+/** Note editors keep their state when the active çalışma alanı changes; other pages reload. */
+const EDITOR_PATH = /^\/(new|note\/[^/]+|n\/[^/]+|notes\/[^/]+)$/;
 
 function AppRoutes() {
   const location = useLocation();
+  const { scopeSpaceId } = useWorkspace();
   if (location.hash && location.hash.includes("session_id=")) {
     return <AuthCallback />;
   }
+  const scopeKey = EDITOR_PATH.test(location.pathname) ? "editor" : `space:${scopeSpaceId || "all"}`;
   return (
-    <Routes>
+    <Routes key={scopeKey}>
       <Route path="/login" element={<Login />} />
       {/* Today is the home page; old /home and /today links keep working */}
       <Route path="/" element={<ProtectedRoute><TodayPage /></ProtectedRoute>} />

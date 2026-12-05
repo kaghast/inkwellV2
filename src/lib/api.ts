@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import { getSpaceScope, scopedRequestKind } from "@/lib/activeSpace";
 
 const rawBase =
   (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_BACKEND_URL) ||
@@ -27,6 +28,19 @@ api.interceptors.request.use((config) => {
   if (config.url && typeof config.url === "string") {
     // Normalize path to prevent leading double slashes like //auth/login
     config.url = config.url.replace(/^\/+/, "/");
+  }
+  // Limit list requests to the active çalışma alanı and create new items in it.
+  // An explicit space_id (e.g. "all") always wins.
+  const scope = getSpaceScope();
+  if (scope) {
+    const kind = scopedRequestKind(config.method, config.url);
+    if (kind === "list") {
+      const params = (config.params || {}) as Record<string, unknown>;
+      if (params.space_id === undefined) config.params = { ...params, space_id: scope };
+    } else if (kind === "create" && config.data && typeof config.data === "object" && !(config.data instanceof FormData)) {
+      const body = config.data as Record<string, unknown>;
+      if (body.space_id === undefined) config.data = { ...body, space_id: scope };
+    }
   }
   if (typeof window !== "undefined") {
     const token = localStorage.getItem("inkwell_token");

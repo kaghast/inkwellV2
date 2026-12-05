@@ -9,6 +9,7 @@ import NoteComposer from "@/components/NoteComposer";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { FilterProvider, type FilterCtx } from "@/contexts/FilterContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { ALL_SPACES_ID } from "@/lib/activeSpace";
 import { useAreas } from "@/components/areas/useAreas";
 import { areaColor, areaMap, areaPath, buildAreaTree, flattenTree } from "@/lib/areas";
 import {
@@ -57,9 +58,9 @@ export default function AllNotes() {
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedLocation, setSelectedLocation] = useState<string | null>(null);
-  const { spaces } = useWorkspace();
+  // The çalışma alanı filter is the header selection itself (the api adds it to /notes)
+  const { spaces, scopeSpaceId, setActiveSpaceId } = useWorkspace();
   const [selectedNoteType, setSelectedNoteType] = useState<string | null>(null);
-  const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
   // Area filter lives in the URL (?area=<id>) so area links elsewhere can open this page pre-filtered.
@@ -160,7 +161,6 @@ export default function AllNotes() {
         if (selectedCategory) params.category_id = selectedCategory;
         if (selectedLocation) params.location_id = selectedLocation;
         if (selectedNoteType) params.note_type_id = selectedNoteType;
-        if (selectedSpace) params.space_id = selectedSpace;
         if (selectedArea) params.area_id = selectedArea;
 
         const { data } = await api.get<NotesResponse>("/notes", { params });
@@ -195,7 +195,6 @@ export default function AllNotes() {
       selectedCategory,
       selectedLocation,
       selectedNoteType,
-      selectedSpace,
       selectedArea,
       sortOrder,
     ]
@@ -221,7 +220,6 @@ export default function AllNotes() {
     (selectedCategory ? 1 : 0) +
     (selectedLocation ? 1 : 0) +
     (selectedNoteType ? 1 : 0) +
-    (selectedSpace ? 1 : 0) +
     (selectedArea ? 1 : 0);
 
   const clearFilters = () => {
@@ -230,7 +228,6 @@ export default function AllNotes() {
     setSelectedCategory(null);
     setSelectedLocation(null);
     setSelectedNoteType(null);
-    setSelectedSpace(null);
     setSelectedArea(null);
     setSearchQuery("");
   };
@@ -394,8 +391,8 @@ export default function AllNotes() {
               {/* Workspace (Çalışma Alanı) Filter */}
               {spaces.filter((s) => !s.archived).length > 1 && (
                 <select
-                  value={selectedSpace || ""}
-                  onChange={(e) => setSelectedSpace(e.target.value || null)}
+                  value={scopeSpaceId || ""}
+                  onChange={(e) => setActiveSpaceId(e.target.value || ALL_SPACES_ID)}
                   className="h-7 px-2 text-[11px] rounded-md border border-border bg-secondary/60 text-foreground cursor-pointer shrink-0 font-medium"
                   data-testid="all-notes-space-filter"
                   aria-label="Çalışma alanı"

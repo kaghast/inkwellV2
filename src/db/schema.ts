@@ -86,6 +86,8 @@ export const tags = pgTable('tags', {
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
   tagType: text('tag_type').default('plain').notNull(), // 'plain' | 'habit' | 'timelog'
   customField: jsonb('custom_field').$type<TagCustomFieldRow | null>(),
+  /** Home çalışma alanı (space). NULL = the owner's default space. */
+  spaceId: text('space_id'),
   color: text('color'),
   archived: boolean('archived').default(false).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -94,6 +96,8 @@ export const tags = pgTable('tags', {
 // People (@mentions) table
 export const people = pgTable('people', {
   personId: text('person_id').primaryKey(),
+  /** Home çalışma alanı (space). NULL = the owner's default space. */
+  spaceId: text('space_id'),
   userId: text('user_id').references(() => users.userId, { onDelete: 'cascade' }).notNull(),
   name: text('name').notNull(),
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
@@ -114,6 +118,8 @@ export const locations = pgTable('locations', {
 // Stickers, Icons and Emojis table
 export const stickers = pgTable('stickers', {
   stickerId: text('sticker_id').primaryKey(),
+  /** Home çalışma alanı (space). NULL = the owner's default space. */
+  spaceId: text('space_id'),
   userId: text('user_id').references(() => users.userId, { onDelete: 'cascade' }).notNull(),
   name: text('name').notNull(),
   content: text('content').notNull(),
@@ -125,6 +131,8 @@ export const stickers = pgTable('stickers', {
 // Keywords and Phrases (max 120 chars) table
 export const phrases = pgTable('phrases', {
   phraseId: text('phrase_id').primaryKey(),
+  /** Home çalışma alanı (space). NULL = the owner's default space. */
+  spaceId: text('space_id'),
   userId: text('user_id').references(() => users.userId, { onDelete: 'cascade' }).notNull(),
   name: text('name').notNull(),
   phrase: text('phrase').notNull(),
@@ -325,6 +333,7 @@ export const areas = pgTable(
   'areas',
   {
     areaId: text('area_id').primaryKey(),
+    spaceId: text('space_id'),
     userId: text('user_id').references(() => users.userId, { onDelete: 'cascade' }).notNull(),
     parentId: text('parent_id'),
     name: text('name').notNull(),

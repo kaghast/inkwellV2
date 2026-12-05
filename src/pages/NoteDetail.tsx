@@ -227,7 +227,8 @@ export default function NoteDetail() {
           api.get<Note>(`/notes/${id}`),
           api.get<LocationItem[]>("/locations"),
           api.get<NoteType[]>("/note-types"),
-          api.get<Note[]>("/notes"),
+          // Every space: wikilinks and backlinks may point across çalışma alanları
+          api.get<Note[]>("/notes", { params: { space_id: "all" } }),
         ]);
         const data = noteRes.data;
         setNote(data);

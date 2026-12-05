@@ -9,7 +9,7 @@ import {
   genId, extractTags, extractPeople, ensureTags, ensurePeople, syncReminders, saveNoteVersion,
   normalizeDateToIso, generateSlugForNote,
 } from "./notesCore";
-import { resolveTargetSpace, AccessError } from "./workspaces";
+import { resolveTargetSpace, AccessError, itemSpaceFor } from "./workspaces";
 import { syncWikilinkRelations } from "./relations";
 import { recordEvent } from "./analytics";
 import { scheduleEmbedding } from "./embeddings";
@@ -49,8 +49,9 @@ export async function createObject(userId: string, input: NewObjectInput) {
   const title = (input.title || "").trim().slice(0, 300);
   const tagsArr = extractTags(content);
   const peopleArr = extractPeople(content);
-  await ensureTags(userId, tagsArr);
-  await ensurePeople(userId, peopleArr);
+  const itemSpace = await itemSpaceFor(userId, input.space_id);
+  await ensureTags(userId, tagsArr, itemSpace);
+  await ensurePeople(userId, peopleArr, itemSpace);
 
   let typeId = input.note_type_id && input.note_type_id !== PLAIN_TYPE_ID && input.note_type_id !== "default" ? input.note_type_id : null;
   if (typeId && !(await assignableTypeIds(userId)).has(typeId)) throw new AccessError(400, "Geçersiz nesne tipi");
@@ -153,8 +154,8 @@ export async function rewriteObjectContent(userId: string, idOrSlug: string, tra
   const content = transform(n.content || "");
   const tagsArr = extractTags(content);
   const peopleArr = extractPeople(content);
-  await ensureTags(userId, tagsArr);
-  await ensurePeople(userId, peopleArr);
+  await ensureTags(userId, tagsArr, n.spaceId || null);
+  await ensurePeople(userId, peopleArr, n.spaceId || null);
   // Optimistic check: do not overwrite an edit made meanwhile
   const updated = await db
     .update(notes)

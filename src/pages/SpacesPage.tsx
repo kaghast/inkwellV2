@@ -15,7 +15,8 @@ import type { Note } from "@/types";
 export default function SpacesPage() {
   const { spaceId } = useParams();
   const navigate = useNavigate();
-  const { spaces, refreshSpaces, activeSpaceId, setActiveSpaceId, typeById } = useWorkspace();
+  // scopeSpaceId is null while "Tüm çalışma alanları" is selected: then no space is marked active
+  const { spaces, refreshSpaces, scopeSpaceId: activeSpaceId, setActiveSpaceId, typeById } = useWorkspace();
   const [name, setName] = useState("");
   const [color, setColor] = useState<string>(SPACE_COLORS[0]);
   const [creating, setCreating] = useState(false);

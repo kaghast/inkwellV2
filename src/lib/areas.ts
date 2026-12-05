@@ -1,4 +1,5 @@
 import api from "@/lib/api";
+import { subscribeSpaceScope } from "@/lib/activeSpace";
 import type { Area } from "@/types";
 
 /** Palette offered when creating / recolouring an area. */
@@ -142,6 +143,13 @@ export async function setNoteAreas(noteId: string, areaIds: string[]): Promise<s
 let areaCache: Area[] | null = null;
 let areaRequest: Promise<Area[]> | null = null;
 const areaListeners = new Set<(areas: Area[]) => void>();
+
+// The list depends on the active çalışma alanı: drop it when that changes
+subscribeSpaceScope(() => {
+  areaCache = null;
+  areaRequest = null;
+  if (areaListeners.size > 0) loadSharedAreas(true).catch(() => undefined);
+});
 
 function publishAreas(next: Area[]) {
   areaCache = next;

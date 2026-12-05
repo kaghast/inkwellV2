@@ -205,6 +205,81 @@ export async function moveObjectToSpace(userId: string, noteId: string, spaceId:
   return target;
 }
 
+/**
+ * Which çalışma alanı (space) a list request is limited to. Items (tags, people,
+ * stickers, phrases, areas) belong to the space they were created in — NULL means
+ * the owner's default space — and tags, people and areas also show up in every
+ * space whose notes use them.
+ */
+export interface SpaceScope {
+  spaceId: string;
+  defaultSpaceId: string;
+  usedTags: Set<string>;
+  usedPeople: Set<string>;
+  usedAreaIds: Set<string>;
+  /** Notes per area inside this space (direct links only). */
+  areaCounts: Record<string, number>;
+}
+
+export const ALL_SPACES = "all";
+
+/**
+ * Parse `space_id` from a list request. Returns null for "all spaces": no value,
+ * "all", or a space the caller cannot read (a stale id from the browser must not
+ * break the page; the filter only ever narrows the caller's own data).
+ */
+export async function resolveSpaceScope(userId: string, raw: unknown): Promise<SpaceScope | null> {
+  const spaceId = typeof raw === "string" ? raw.trim() : "";
+  if (!spaceId || spaceId === ALL_SPACES) return null;
+  try {
+    await requireSpace(userId, spaceId, "read");
+  } catch {
+    return null;
+  }
+  const ctx = await ensurePersonalWorkspace(userId);
+  const inSpace =
+    spaceId === ctx.defaultSpaceId
+      ? sql`(${notes.spaceId} = ${spaceId} OR ${notes.spaceId} IS NULL)`
+      : eq(notes.spaceId, spaceId);
+  const rows: Array<{ tags: string[] | null; people: string[] | null; areaIds: string[] | null }> = await db
+    .select({ tags: notes.tags, people: notes.people, areaIds: notes.areaIds })
+    .from(notes)
+    .where(and(eq(notes.userId, userId), inSpace));
+  const usedTags = new Set<string>();
+  const usedPeople = new Set<string>();
+  const usedAreaIds = new Set<string>();
+  const areaCounts: Record<string, number> = {};
+  for (const r of rows) {
+    for (const t of r.tags || []) usedTags.add(String(t).toLowerCase());
+    for (const p of r.people || []) usedPeople.add(String(p).toLowerCase());
+    for (const a of r.areaIds || []) {
+      usedAreaIds.add(a);
+      areaCounts[a] = (areaCounts[a] || 0) + 1;
+    }
+  }
+  return { spaceId, defaultSpaceId: ctx.defaultSpaceId, usedTags, usedPeople, usedAreaIds, areaCounts };
+}
+
+/** True when an item's home space is the scoped space. */
+export function isHomeSpace(scope: SpaceScope, itemSpaceId: string | null | undefined): boolean {
+  return (itemSpaceId || scope.defaultSpaceId) === scope.spaceId;
+}
+
+/**
+ * Space to store on a newly created item: the requested one when the caller may
+ * write to it, else NULL (= default space).
+ */
+export async function itemSpaceFor(userId: string, raw: unknown): Promise<string | null> {
+  const spaceId = typeof raw === "string" ? raw.trim() : "";
+  if (!spaceId || spaceId === ALL_SPACES) return null;
+  try {
+    const { space } = await requireSpace(userId, spaceId, "write");
+    return space.archived ? null : space.spaceId;
+  } catch {
+    return null;
+  }
+}
+
 /** Test hook: forget cached workspace contexts. */
 export function _clearWorkspaceCache() {
   cache.clear();

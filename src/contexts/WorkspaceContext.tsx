@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import api from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { INBOX_CHANGED, wsApi, type InboxCounts, type Space, type TemplateInfo } from "@/lib/workspaceApi";
-import { readStoredSpaceId, resolveActiveSpaceId, writeStoredSpaceId } from "@/lib/activeSpace";
+import { ALL_SPACES_ID, readStoredSpaceId, resolveActiveSpaceId, setSpaceScope, writeStoredSpaceId } from "@/lib/activeSpace";
 import type { NoteType } from "@/types";
 
 type PaletteMode = "all" | "search" | "actions" | "task" | "template";
@@ -13,9 +13,15 @@ interface WorkspaceCtx {
   refreshInbox: () => void;
   spaces: Space[];
   refreshSpaces: () => void;
+  /** Space new notes go to. With "Tüm çalışma alanları" selected this is the default space. */
   activeSpaceId: string | null;
   activeSpace: Space | null;
+  /** A space id, or ALL_SPACES_ID for "Tüm çalışma alanları". */
   setActiveSpaceId: (spaceId: string) => void;
+  /** True when "Tüm çalışma alanları" is selected: lists are not filtered. */
+  allSpaces: boolean;
+  /** Space lists are filtered by (null = all spaces). Changes remount the page. */
+  scopeSpaceId: string | null;
   noteTypes: NoteType[];
   typeById: (id?: string | null) => NoteType | undefined;
   paletteOpen: boolean;
@@ -64,10 +70,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     wsApi.spaces().then(setSpaces).catch(() => undefined);
   }, [user]);
 
+  const allSpaces = preferredSpaceId === ALL_SPACES_ID;
   const activeSpaceId = useMemo(
-    () => resolveActiveSpaceId(spaces, preferredSpaceId),
-    [spaces, preferredSpaceId]
+    () => resolveActiveSpaceId(spaces, allSpaces ? null : preferredSpaceId),
+    [spaces, preferredSpaceId, allSpaces]
   );
+  // Before the space list arrives, trust the stored choice (the server ignores a stale id)
+  // so pages do not load unfiltered first and then reload.
+  const scopeSpaceId = allSpaces ? null : spaces.length > 0 ? activeSpaceId : preferredSpaceId;
+  // Set during render so the first requests of child pages already carry the scope
+  setSpaceScope(user ? scopeSpaceId : null);
 
   const activeSpace = useMemo(
     () => (activeSpaceId ? spaces.find((s) => s.space_id === activeSpaceId) ?? null : null),
@@ -81,12 +93,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // Keep localStorage synced when resolved active space auto-heals (e.g. archived/deleted space)
   useEffect(() => {
-    if (spaces.length === 0) return;
+    if (spaces.length === 0 || allSpaces) return;
     if (activeSpaceId && activeSpaceId !== preferredSpaceId) {
       setPreferredSpaceId(activeSpaceId);
       writeStoredSpaceId(activeSpaceId);
     }
-  }, [spaces.length, activeSpaceId, preferredSpaceId]);
+  }, [spaces.length, activeSpaceId, preferredSpaceId, allSpaces]);
 
   useEffect(() => {
     if (!user) {
@@ -173,6 +185,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activeSpaceId,
       activeSpace,
       setActiveSpaceId,
+      allSpaces,
+      scopeSpaceId,
       noteTypes,
       typeById: (id) => noteTypes.find((t) => t.type_id === (id || "type_plain")),
       paletteOpen,
@@ -188,7 +202,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       },
       focusCapture,
     }),
-    [inbox, refreshInbox, spaces, refreshSpaces, activeSpaceId, activeSpace, setActiveSpaceId, noteTypes, paletteOpen, paletteMode, openPalette, closePalette, templateKey, templates, refreshTemplates, focusCapture]
+    [inbox, refreshInbox, spaces, refreshSpaces, activeSpaceId, activeSpace, setActiveSpaceId, allSpaces, scopeSpaceId, noteTypes, paletteOpen, paletteMode, openPalette, closePalette, templateKey, templates, refreshTemplates, focusCapture]
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -1169,3 +1169,33 @@ describe("active workspace (Çalışma Alanı) selection", () => {
 
 
 
+describe("çalışma alanı scope for list requests", () => {
+  test("lists and creates of space-owned items are scoped; everything else is not", async () => {
+    const { scopedRequestKind } = await import("../src/lib/activeSpace");
+    for (const p of ["/tags", "/people", "/stickers", "/phrases", "/areas", "/notes", "/tags?q=a", "/areas/"]) {
+      assert.equal(scopedRequestKind("get", p), "list", p);
+    }
+    for (const p of ["/tags", "/stickers", "/phrases", "/areas"]) {
+      assert.equal(scopedRequestKind("post", p), "create", p);
+    }
+    assert.equal(scopedRequestKind("post", "/notes"), null); // notes send space_id themselves
+    assert.equal(scopedRequestKind("get", "/notes/abc"), null);
+    assert.equal(scopedRequestKind("put", "/tags/t1"), null);
+    assert.equal(scopedRequestKind("get", "/spaces"), null);
+    assert.equal(scopedRequestKind(undefined, undefined), null);
+  });
+
+  test("scope listeners fire only on a real change", async () => {
+    const { setSpaceScope, getSpaceScope, subscribeSpaceScope } = await import("../src/lib/activeSpace");
+    const seen: Array<string | null> = [];
+    const off = subscribeSpaceScope((s) => seen.push(s));
+    setSpaceScope("space_a");
+    setSpaceScope("space_a");
+    setSpaceScope(null);
+    off();
+    setSpaceScope("space_b");
+    assert.deepEqual(seen, ["space_a", null]);
+    assert.equal(getSpaceScope(), "space_b");
+    setSpaceScope(null);
+  });
+});

@@ -79,7 +79,7 @@ export function extractReminders(content: string): Array<{ at: string; text: str
   return out;
 }
 
-export async function ensureTags(userId: string, tagNames: string[]) {
+export async function ensureTags(userId: string, tagNames: string[], spaceId: string | null = null) {
   for (const raw of tagNames) {
     const name = raw.trim().toLowerCase();
     if (!name) continue;
@@ -90,6 +90,7 @@ export async function ensureTags(userId: string, tagNames: string[]) {
           tagId: genId("tag"),
           userId,
           name,
+          spaceId,
         });
       }
     } catch (e) {
@@ -98,7 +99,7 @@ export async function ensureTags(userId: string, tagNames: string[]) {
   }
 }
 
-export async function ensurePeople(userId: string, names: string[]) {
+export async function ensurePeople(userId: string, names: string[], spaceId: string | null = null) {
   for (const raw of names) {
     const name = raw.trim().toLowerCase();
     if (!name) continue;
@@ -109,6 +110,7 @@ export async function ensurePeople(userId: string, names: string[]) {
           personId: genId("person"),
           userId,
           name,
+          spaceId,
         });
       }
     } catch (e) {

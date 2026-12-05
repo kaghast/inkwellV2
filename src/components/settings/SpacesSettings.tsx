@@ -19,7 +19,8 @@ import { SPACE_COLORS } from "@/lib/activeSpace";
 import { wsApi, type Space } from "@/lib/workspaceApi";
 
 export default function SpacesSettings() {
-  const { spaces, refreshSpaces, activeSpaceId, setActiveSpaceId } = useWorkspace();
+  // scopeSpaceId is null while "Tüm çalışma alanları" is selected: then no space is marked active
+  const { spaces, refreshSpaces, scopeSpaceId: activeSpaceId, setActiveSpaceId } = useWorkspace();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
