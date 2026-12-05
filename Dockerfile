@@ -16,8 +16,9 @@ RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 # Copy source code
 COPY . .
 
-# Build Vite frontend
-RUN npm run build
+# Build Vite frontend. The bundle (Excalidraw included) needs about 2-3 GB of
+# heap, above Node's default limit, so raise it for this step only.
+RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build
 
 # ==========================================
 # Production Runtime Stage
