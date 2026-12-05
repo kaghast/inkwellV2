@@ -30,6 +30,7 @@ import {
 import { runMigrations, runOnce } from "./src/db/migrations";
 import { initPgvector } from "./server/services/vectorStore";
 import { createWorkspaceRouter } from "./server/http/workspaceRoutes";
+import { timelogReport } from "./server/services/reports";
 import { createSaasRouter } from "./server/http/saasRoutes";
 import { checkQuota } from "./server/services/billing";
 import { objectRole, visibleObjectsSql } from "./server/services/teams";
@@ -3700,6 +3701,22 @@ function serializeTagRow(t: typeof tags.$inferSelect) {
     created_at: t.createdAt.toISOString(),
   };
 }
+
+// Reports: timelog minutes per note day (aggregated in the browser)
+api.get("/reports/timelog", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const q = req.query;
+    res.json(
+      await timelogReport(req.user!.userId, {
+        from: typeof q.from === "string" ? q.from : null,
+        to: typeof q.to === "string" ? q.to : null,
+        spaceId: typeof q.space_id === "string" ? q.space_id : null,
+      })
+    );
+  } catch (err: any) {
+    res.status(500).json({ detail: "Timelog raporu alınamadı", error: err.message });
+  }
+});
 
 api.get("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;

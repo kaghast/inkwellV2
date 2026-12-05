@@ -35,6 +35,7 @@ import {
   ListChecks,
   ChevronDown,
   Check,
+  BarChart3,
 } from "lucide-react";
 import { toast } from "sonner";
 import CaptureBar from "@/components/capture/CaptureBar";
@@ -109,6 +110,7 @@ export default function AppMenubar({
     { label: "Gelen kutusu", path: "/inbox", icon: InboxIcon, testId: "nav-inbox", badge: needsReview },
     { label: "Bugün", path: "/", icon: Sun, testId: "nav-today", match: (p) => p === "/" || p === "/home" || p.startsWith("/today") },
     { label: "Bilgi · Bütün notlar", path: "/all-notes", icon: FileText, testId: "nav-all-notes", match: (p) => p === "/all-notes" || p === "/notes" },
+    { label: "Raporlar", path: "/reports", icon: BarChart3, testId: "nav-reports", match: (p) => p.startsWith("/reports") },
   ];
   const groups: Array<{ label: string; icon: any; testId: string; items: NavItem[] }> = [
     {

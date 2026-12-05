@@ -25,6 +25,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import InboxPage from "@/pages/InboxPage";
 import TodayPage from "@/pages/TodayPage";
 import SpacesPage from "@/pages/SpacesPage";
+import ReportsPage from "@/pages/ReportsPage";
 import AskPage from "@/pages/AskPage";
 import MonthPage from "@/pages/journal/MonthPage";
 import FutureLogPage from "@/pages/journal/FutureLogPage";
@@ -72,6 +73,8 @@ function AppRoutes() {
       <Route path="/notes/new" element={<ProtectedRoute><NewNotePage /></ProtectedRoute>} />
       <Route path="/timeline" element={<ProtectedRoute><TimelinePage /></ProtectedRoute>} />
       <Route path="/all-notes" element={<ProtectedRoute><AllNotes /></ProtectedRoute>} />
+      <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
+      <Route path="/reports/:report" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
       <Route path="/notes" element={<ProtectedRoute><AllNotes /></ProtectedRoute>} />
       <Route path="/graph" element={<ProtectedRoute><AreaMapView /></ProtectedRoute>} />
       <Route path="/areas" element={<ProtectedRoute><AreaMapView /></ProtectedRoute>} />

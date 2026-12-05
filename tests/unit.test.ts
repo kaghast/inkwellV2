@@ -1199,3 +1199,69 @@ describe("çalışma alanı scope for list requests", () => {
     setSpaceScope(null);
   });
 });
+describe("timelog report aggregation", () => {
+  const e = (day: string, tag: string, minutes: number, extra: Partial<Record<string, any>> = {}) => ({
+    note_id: extra.note_id || `n_${day}_${tag}`,
+    title: "",
+    day,
+    tag,
+    minutes,
+    area_ids: extra.area_ids || [],
+    note_tags: extra.note_tags || [tag],
+  });
+
+  test("buckets days into months and quarters, keeping empty periods", async () => {
+    const { bucketKey, bucketRange, bucketLabel } = await import("../src/lib/timelogReport");
+    assert.equal(bucketKey("2026-02-14", "month"), "2026-02");
+    assert.equal(bucketKey("2026-03-31", "quarter"), "2026-Q1");
+    assert.equal(bucketKey("2026-10-01", "quarter"), "2026-Q4");
+    assert.deepEqual(bucketRange("2026-01-30", "2026-02-02", "day"), ["2026-01-30", "2026-01-31", "2026-02-01", "2026-02-02"]);
+    assert.deepEqual(bucketRange("2025-11-15", "2026-02-01", "month"), ["2025-11", "2025-12", "2026-01", "2026-02"]);
+    assert.deepEqual(bucketRange("2026-02-10", "2026-08-01", "quarter"), ["2026-Q1", "2026-Q2", "2026-Q3"]);
+    assert.equal(bucketLabel("2026-Q3", "quarter"), "3. çeyrek 2026");
+    assert.equal(bucketLabel("2026-02", "month"), "Şub 2026");
+  });
+
+  test("timelog tags keep only their minutes; other tags keep whole notes", async () => {
+    const { filterByTags } = await import("../src/lib/timelogReport");
+    const timelog = new Set(["kod", "okuma"]);
+    const rows = [
+      e("2026-01-01", "kod", 30, { note_id: "a", note_tags: ["kod", "okuma", "proje"] }),
+      e("2026-01-01", "okuma", 20, { note_id: "a", note_tags: ["kod", "okuma", "proje"] }),
+      e("2026-01-02", "kod", 10, { note_id: "b", note_tags: ["kod"] }),
+    ];
+    assert.equal(filterByTags(rows, [], timelog).length, 3);
+    assert.deepEqual(filterByTags(rows, ["kod"], timelog).map((r) => r.minutes), [30, 10]);
+    assert.deepEqual(filterByTags(rows, ["proje"], timelog).map((r) => r.minutes), [30, 20]);
+    assert.deepEqual(filterByTags(rows, ["kod", "proje"], timelog).map((r) => r.minutes), [30]);
+  });
+
+  test("stacked rows sum per series, fold extras into Diğer, and count multi-area notes per area", async () => {
+    const { buildChartRows, seriesOrder, OTHER_KEY, MAX_SERIES } = await import("../src/lib/timelogReport");
+    const many = Array.from({ length: MAX_SERIES + 2 }, (_, i) => e("2026-04-05", `t${i}`, 100 - i));
+    const order = seriesOrder(many, "tag");
+    assert.equal(order.keys.length, MAX_SERIES);
+    assert.equal(order.keys[MAX_SERIES - 1], OTHER_KEY);
+    const [row] = buildChartRows(many, "tag", "quarter", order, null);
+    assert.equal(row.bucket, "2026-Q2");
+    assert.equal(row[OTHER_KEY], 93 + 92 + 91);
+    assert.equal(row.total, many.reduce((s, x) => s + x.minutes, 0));
+
+    const areaRows = [e("2026-05-01", "kod", 60, { area_ids: ["a1", "a2"] }), e("2026-05-02", "kod", 15)];
+    const byArea = buildChartRows(areaRows, "area", "month", seriesOrder(areaRows, "area"), { from: "2026-04-20", to: "2026-05-31" });
+    assert.deepEqual(byArea.map((r) => r.bucket), ["2026-04", "2026-05"]);
+    assert.equal(byArea[1].a1, 60);
+    assert.equal(byArea[1].a2, 60);
+    assert.equal(byArea[1].__none__, 15);
+    assert.equal(byArea[1].total, 75);
+  });
+
+  test("formats minutes and picks round hour ticks", async () => {
+    const { formatMinutes, niceMinuteTicks } = await import("../src/lib/timelogReport");
+    assert.equal(formatMinutes(45), "45 dk");
+    assert.equal(formatMinutes(120), "2 sa");
+    assert.equal(formatMinutes(125.4), "2 sa 05 dk");
+    assert.deepEqual(niceMinuteTicks(786), [0, 180, 360, 540, 720, 900]);
+    assert.deepEqual(niceMinuteTicks(50), [0, 15, 30, 45, 60]);
+  });
+});
