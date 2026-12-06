@@ -8,18 +8,21 @@ export default function PageShell({
   actions,
   children,
   wide = false,
+  full = false,
 }: {
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   wide?: boolean;
+  /** Use the whole width (no centered max-width column). */
+  full?: boolean;
 }) {
   return (
     <div className="min-h-screen bg-background text-foreground antialiased">
       <AppMenubar />
       <main className="pt-14 lg:pl-16">
-        <div className={`mx-auto w-full px-4 sm:px-6 py-6 ${wide ? "max-w-6xl" : "max-w-4xl"}`}>
+        <div className={`mx-auto w-full px-4 sm:px-6 py-6 ${full ? "" : wide ? "max-w-6xl" : "max-w-4xl"}`}>
           <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
             <div>
               <h1 className="font-serif text-2xl font-bold tracking-tight">{title}</h1>

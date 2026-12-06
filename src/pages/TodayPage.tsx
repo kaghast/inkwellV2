@@ -117,7 +117,7 @@ export default function TodayPage() {
     <PageShell
       title={isToday ? "Bugün" : title}
       subtitle={isToday ? title : undefined}
-      wide
+      full
       actions={
         <div className="flex items-center gap-1">
           <DropdownMenu>
@@ -144,7 +144,7 @@ export default function TodayPage() {
         </div>
       }
     >
-      <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_300px]" data-testid="today-columns">
+      <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[340px_minmax(0,1fr)_340px] 2xl:grid-cols-[380px_minmax(0,1fr)_380px]" data-testid="today-columns">
         {/* 1 — week / month and the hourly agenda */}
         <div className="min-w-0 space-y-3 lg:sticky lg:top-4 lg:self-start" data-testid="today-col-agenda">
           <WeekMonthWidget date={date} today={todayKey} counts={counts} onSelect={goTo} onMonthChange={setCalMonth} />
