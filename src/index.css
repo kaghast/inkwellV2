@@ -381,7 +381,27 @@ html { transition: background-color 0.2s ease; }
 }
 
 .inkwell-blok-shell [data-blok-redactor] {
-  padding-bottom: 1.5rem !important;
+  padding-bottom: 0.5rem !important;
+}
+
+/*
+ * Block handles (+ and the ⋮⋮ drag handle). Blok reserves a 56px left gutter
+ * for them; the full-page editor drops it so blocks line up with the title and
+ * the handles sit in the page margin. The boxed editor keeps a slim gutter.
+ */
+.inkwell-blok-shell [data-blok-interface] {
+  --blok-editor-gutter-start: 3rem;
+  --blok-editor-gutter-end: 0.75rem;
+}
+.inkwell-blok-shell--borderless [data-blok-interface] {
+  --blok-editor-gutter-start: 0px;
+  --blok-editor-gutter-end: 0px;
+}
+/* The app's own .opacity-0 utility loads after Blok's .opacity-100 and kept the
+   handles invisible on hover; Blok's toggled state must win inside the editor. */
+[data-blok-interface] .opacity-100,
+[data-blok-popover] .opacity-100 {
+  opacity: 1;
 }
 
 /* Editorial typography inside Blok canvas */

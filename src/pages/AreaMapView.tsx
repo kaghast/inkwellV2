@@ -617,6 +617,10 @@ export default function AreaMapView() {
       onCreate={createArea}
       onRename={(id, name) => updateArea(id, { name })}
       onColor={(id, color) => updateArea(id, { color })}
+      onMove={(id, parentId) => {
+        updateArea(id, { parent_id: parentId });
+        if (parentId) setExpanded((prev) => new Set(prev).add(parentId));
+      }}
       onArchive={(a) => setArchived(a, true)}
       onRestore={(a) => setArchived(a, false)}
       onDelete={(a) => setDeleteTarget(a)}
@@ -1110,6 +1114,11 @@ interface AreaTreePanelProps {
   onCreate: (name: string, parentId: string | null) => Promise<Area | null>;
   onRename: (id: string, name: string) => void;
   onColor: (id: string, color: string) => void;
+  /** Drag and drop: put an area under another one, or at the top level (null). */
+  onMove: (id: string, parentId: string | null) => void;
+  /** The area being dragged (set by the panel). */
+  dragId?: string | null;
+  onDragArea?: (id: string | null) => void;
   onArchive: (a: Area) => void;
   onRestore: (a: Area) => void;
   onDelete: (a: Area) => void;
@@ -1119,6 +1128,10 @@ function AreaTreePanel(props: AreaTreePanelProps) {
   const { forest, byId, archivedAreas, onCreate, onRestore, onDelete } = props;
   const [newRoot, setNewRoot] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overRoot, setOverRoot] = useState(false);
+  const rowProps = { ...props, dragId, onDragArea: setDragId };
+  const dragged = dragId ? byId[dragId] : null;
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -1148,8 +1161,30 @@ function AreaTreePanel(props: AreaTreePanelProps) {
             Henüz alan yok. "Ana alan" ile başlayın.
           </p>
         )}
+        {dragged && dragged.parent_id && (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              setOverRoot(true);
+            }}
+            onDragLeave={() => setOverRoot(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOverRoot(false);
+              setDragId(null);
+              props.onMove(dragged.area_id, null);
+            }}
+            className={`mx-2 mb-1 flex h-8 items-center justify-center rounded-md border border-dashed text-xs transition-colors ${
+              overRoot ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground"
+            }`}
+            data-testid="area-drop-root"
+          >
+            Buraya bırak: ana alan yap
+          </div>
+        )}
         {forest.map((t) => (
-          <AreaTreeRow key={t.area.area_id} node={t} {...props} />
+          <AreaTreeRow key={t.area.area_id} node={t} {...rowProps} />
         ))}
       </div>
 
@@ -1199,9 +1234,19 @@ function AreaTreePanel(props: AreaTreePanelProps) {
 }
 
 function AreaTreeRow(props: AreaTreePanelProps & { node: AreaTreeNode }) {
-  const { node, byId, expanded, selectedId, onToggle, onSelect, onCreate, onRename, onColor, onArchive } = props;
+  const { node, byId, expanded, selectedId, onToggle, onSelect, onCreate, onRename, onColor, onArchive, onMove, dragId, onDragArea } = props;
   const a = node.area;
   const [renaming, setRenaming] = useState(false);
+  const [dropOver, setDropOver] = useState(false);
+  // A dragged area can go under this one unless this is the area itself, one of
+  // its sub-areas, or already its parent.
+  const canDrop = (() => {
+    if (!dragId || dragId === a.area_id || byId[dragId]?.parent_id === a.area_id) return false;
+    for (let cur: Area | undefined = a; cur; cur = cur.parent_id ? byId[cur.parent_id] : undefined) {
+      if (cur.area_id === dragId) return false;
+    }
+    return true;
+  })();
   const [addingChild, setAddingChild] = useState(false);
   const isOpen = expanded.has(a.area_id);
   const color = areaColor(a, byId);
@@ -1211,9 +1256,32 @@ function AreaTreeRow(props: AreaTreePanelProps & { node: AreaTreeNode }) {
     <div>
       <div
         className={`group flex items-center gap-1 pr-2 h-8 text-sm transition-colors ${
-          selectedId === a.area_id ? "bg-accent" : "hover:bg-accent/50"
-        }`}
+          dropOver ? "bg-primary/15 ring-1 ring-inset ring-primary" : selectedId === a.area_id ? "bg-accent" : "hover:bg-accent/50"
+        } ${dragId === a.area_id ? "opacity-50" : ""}`}
         style={{ paddingLeft: 8 + node.depth * 16 }}
+        draggable={!renaming}
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", a.name);
+          onDragArea?.(a.area_id);
+        }}
+        onDragEnd={() => onDragArea?.(null)}
+        onDragOver={(e) => {
+          if (!canDrop) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          if (!dropOver) setDropOver(true);
+        }}
+        onDragLeave={() => setDropOver(false)}
+        onDrop={(e) => {
+          setDropOver(false);
+          if (!canDrop || !dragId) return;
+          e.preventDefault();
+          onDragArea?.(null);
+          onMove(dragId, a.area_id);
+        }}
+        title={dragId ? undefined : "Sürükleyerek başka bir alanın altına taşı"}
+        data-testid={`area-tree-row-${a.area_id}`}
       >
         <button
           type="button"
