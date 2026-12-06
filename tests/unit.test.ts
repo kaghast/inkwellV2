@@ -1369,3 +1369,19 @@ describe("Today agenda helpers", async () => {
     assert.deepEqual(weeks.map((w) => w.week), [49, 50, 51, 52, 53]);
   });
 });
+
+describe('nearest saved location', async () => {
+  const { nearestLocation, distanceMeters } = await import('../src/lib/geo');
+  test('picks the closest pin within the radius, none when all are far', () => {
+    const pins = [
+      { location_id: 'office', lat: 41.0082, lng: 28.9784 },
+      { location_id: 'home', lat: 41.0422, lng: 29.0083 },
+      { location_id: 'ankara', lat: 39.9334, lng: 32.8597 },
+    ];
+    const near = nearestLocation(pins, { lat: 41.0090, lng: 28.9790 });
+    assert.equal(near?.location.location_id, 'office');
+    assert.ok(near!.meters < 150);
+    assert.equal(nearestLocation(pins, { lat: 38.4237, lng: 27.1428 }), null);
+    assert.ok(Math.abs(distanceMeters(pins[0], pins[2]) - 351000) < 5000);
+  });
+});

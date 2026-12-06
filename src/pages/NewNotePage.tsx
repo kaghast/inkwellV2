@@ -4,6 +4,7 @@ import api, { formatApiError } from "@/lib/api";
 import AppMenubar from "@/components/AppMenubar";
 import MarkdownEditor from "@/components/MarkdownEditor";
 import LocationPicker from "@/components/LocationPicker";
+import { nearestLocation } from "@/lib/geo";
 import AreaField from "@/components/areas/AreaField";
 import { DriveFilesField } from "@/components/drive/DriveFiles";
 import PeriodPicker from "@/components/PeriodPicker";
@@ -90,6 +91,26 @@ export default function NewNotePage() {
     }
     loadAux();
   }, []);
+
+  // Location: pick the saved location (pin) nearest to the device, once the
+  // pins are loaded, unless the user already chose one.
+  const autoLocTried = React.useRef(false);
+  useEffect(() => {
+    if (autoLocTried.current || locations.length === 0 || locationId || !("geolocation" in navigator)) return;
+    autoLocTried.current = true;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const hit = nearestLocation(locations, { lat: pos.coords.latitude, lng: pos.coords.longitude });
+        if (!hit) return;
+        setLocationId((cur) => cur || hit.location.location_id);
+        setLoc((cur) => cur || hit.location);
+      },
+      () => {
+        /* permission denied or unavailable: leave the location empty */
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 5 * 60 * 1000 }
+    );
+  }, [locations, locationId]);
 
   // Keyboard shortcut: Esc to exit full focus, Ctrl+S to save and continue editing, Ctrl+Enter to save & exit
   useEffect(() => {

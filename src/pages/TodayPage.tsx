@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Bell, ChevronLeft, ChevronRight, ExternalLink, LayoutTemplate, CalendarDays } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, ExternalLink, LayoutTemplate, CalendarDays, Plus, FilePlus2, Sun, Timer } from "lucide-react";
 import { taskPatchBody, type TaskState } from "@/lib/tasks";
 import QuickLog, { type QuickKind } from "@/components/journal/QuickLog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -19,7 +19,8 @@ import WeekMonthWidget from "@/components/today/WeekMonthWidget";
 import DayAgenda from "@/components/today/DayAgenda";
 import DayHabits from "@/components/today/DayHabits";
 import PinnedAndTasks from "@/components/today/PinnedAndTasks";
-import { addDays, ymd } from "@/lib/agenda";
+import { addDays, agendaItems, hhmmOf, ymd, type AgendaSource } from "@/lib/agenda";
+import { formatMinutes } from "@/lib/timelogReport";
 import type { CalendarCounts } from "@/types";
 
 /**
@@ -51,13 +52,23 @@ export default function TodayPage() {
 
   const load = useCallback(async () => {
     try {
-      // The daily note is created automatically for today only.
-      if (isToday) await wsApi.ensureDailyNote(date);
+      // The daily note is never created automatically; the user adds it.
       setData(await wsApi.today(date));
     } catch (e) {
       toast.error(formatApiError(e));
     }
-  }, [date, isToday]);
+  }, [date]);
+
+  // The day's Timelog notes (start = created_at, end = updated_at), listed under the day's notes
+  const [timelogs, setTimelogs] = useState<AgendaSource[]>([]);
+  useEffect(() => {
+    api
+      .get<{ entries: AgendaSource[] }>("/reports/timelog", { params: { from: date, to: date } })
+      .then((r) => setTimelogs(r.data?.entries || []))
+      .catch(() => setTimelogs([]));
+  }, [date, reloadKey, activeSpaceId]);
+  const dayTimelogs = agendaItems(timelogs, date);
+  const timelogTotal = dayTimelogs.reduce((sum, it) => sum + (it.bottom - it.top), 0);
 
   useEffect(() => {
     setData(null);
@@ -100,10 +111,11 @@ export default function TodayPage() {
     changed();
   }
 
+  /** Adds the day's daily note from the daily template and stays on the page. */
   async function createDaily() {
     try {
-      const d = await wsApi.ensureDailyNote(date);
-      navigate(objectPath({ slug: d.slug, note_id: d.note_id }));
+      await wsApi.ensureDailyNote(date);
+      changed();
     } catch (e) {
       toast.error(formatApiError(e));
     }
@@ -191,15 +203,69 @@ export default function TodayPage() {
                 ) : (
                   <div className="flex items-center justify-between gap-3">
                     <Empty>Bu gün için günlük not yok.</Empty>
-                    <Button size="sm" variant="outline" onClick={createDaily}>Günlük not oluştur</Button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="sm" variant="outline" className="gap-1.5" data-testid="today-add-note">
+                          <Plus className="w-4 h-4" /> Ekle
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-60">
+                        <DropdownMenuItem onClick={() => navigate(`/new?date=${date}`)} className="cursor-pointer" data-testid="today-add-blank">
+                          <FilePlus2 className="w-4 h-4 mr-2" /> Boş not
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={createDaily} className="cursor-pointer" data-testid="today-add-daily">
+                          <Sun className="w-4 h-4 mr-2" /> Günlük not şablonuyla
+                        </DropdownMenuItem>
+                        {templates.some((t) => t.id !== "daily") && <DropdownMenuSeparator />}
+                        {templates.filter((t) => t.id !== "daily").map((t) => (
+                          <DropdownMenuItem key={t.id} onClick={() => openTemplate(t.id)} className="cursor-pointer">
+                            <LayoutTemplate className="w-4 h-4 mr-2" /> {t.name}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 )}
-                <div className="mt-3 border-t border-border/60 pt-3">
-                  <QuickLog onSubmit={addToDay} kinds={["task", "event", "note", "object"]} testId="today-log-form" />
-                </div>
+                {data.daily_note && (
+                  <div className="mt-3 border-t border-border/60 pt-3">
+                    <QuickLog onSubmit={addToDay} kinds={["task", "event", "note", "object"]} testId="today-log-form" />
+                  </div>
+                )}
               </Section>
 
-              <Section title={`Bu günün notları · ${dayNotes.length}`}>
+              <Section
+                title={`Bu günün notları · ${dayNotes.length}`}
+                action={
+                  timelogTotal > 0 ? (
+                    <span className="inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground" data-testid="today-timelog-total">
+                      <Timer className="w-3.5 h-3.5 text-emerald-500" /> {formatMinutes(timelogTotal)}
+                    </span>
+                  ) : undefined
+                }
+              >
+                {dayTimelogs.length > 0 && (
+                  <div className="mb-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1.5" data-testid="today-timelogs">
+                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <Timer className="w-3 h-3 text-emerald-500" /> Timelog
+                      <span className="ml-auto tabular-nums">
+                        {dayTimelogs.length} kayıt · toplam <b className="text-foreground">{formatMinutes(timelogTotal)}</b>
+                      </span>
+                    </div>
+                    <ul className="space-y-0.5">
+                      {dayTimelogs.map((it) => (
+                        <li key={it.note_id}>
+                          <Link to={`/note/${it.note_id}`} className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-emerald-500/10">
+                            <span className="w-[5.5rem] shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                              {hhmmOf(it.top)}–{hhmmOf(it.bottom)}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">{it.title || "Timelog"}</span>
+                            <span className="shrink-0 tabular-nums text-muted-foreground">{formatMinutes(it.bottom - it.top)}</span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {dayNotes.length === 0 ? (
                   <Empty>Bu gün oluşturulan ya da tarihlenen not yok.</Empty>
                 ) : (
