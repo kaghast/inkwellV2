@@ -30,6 +30,9 @@ export const CARD_TYPE_ID = "type_card";
 export const DAILY_TYPE_ID = "type_daily";
 export const MONTHLY_TYPE_ID = "type_monthly";
 export const COLLECTION_TYPE_ID = "type_collection";
+/** Time records; Reports > Timelog sums their duration field. */
+export const TIMELOG_TYPE_ID = "type_timelog";
+export const TIMELOG_DURATION_FIELD = "duration";
 /** Journal pages the app creates itself (one per day / month); never picked by capture or templates. */
 export const JOURNAL_PAGE_TYPE_IDS = [DAILY_TYPE_ID, MONTHLY_TYPE_ID];
 export function isJournalPageType(typeId: string | null | undefined): boolean {
@@ -42,6 +45,10 @@ export const SYSTEM_OBJECT_TYPES: SystemObjectType[] = [
   { type_id: DAILY_TYPE_ID, key: "daily", name: "Günlük Not", description: "Her gün için otomatik günlük not", color: "#f59e0b", icon: "Sun", fields: [] },
   { type_id: MONTHLY_TYPE_ID, key: "monthly", name: "Aylık Kayıt", description: "Her ay için bir sayfa: hedefler, görevler, notlar", color: "#d97706", icon: "CalendarDays", fields: [] },
   { type_id: COLLECTION_TYPE_ID, key: "collection", name: "Koleksiyon", description: "Bir konu etrafındaki liste: okunacaklar, fikirler, alışveriş…", color: "#0d9488", icon: "Library", fields: [] },
+  {
+    type_id: TIMELOG_TYPE_ID, key: "timelog", name: "Timelog", description: "Süre kaydı: notun tarihinde bir işe harcanan süre (dakika)", color: "#10b981", icon: "Timer",
+    fields: [{ id: TIMELOG_DURATION_FIELD, name: "Süre (dk)", type: "number", required: true, placeholder: "ör. 45" }],
+  },
   {
     type_id: "type_idea", key: "idea", name: "Fikir", description: "Ham fikirler ve ilhamlar", color: "#eab308", icon: "Lightbulb",
     fields: [status("stage", "Aşama", ["Ham", "Geliştiriliyor", "Hazır", "Bırakıldı"])],

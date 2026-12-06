@@ -78,13 +78,13 @@ export interface TagCustomFieldRow {
   unit?: string;
 }
 
-// Tags table (also stores habit and timelog typed tags — no separate table)
+// Tags table (also stores habit and collection typed tags — no separate table)
 export const tags = pgTable('tags', {
   tagId: text('tag_id').primaryKey(),
   userId: text('user_id').references(() => users.userId, { onDelete: 'cascade' }).notNull(),
   name: text('name').notNull(),
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
-  tagType: text('tag_type').default('plain').notNull(), // 'plain' | 'habit' | 'timelog'
+  tagType: text('tag_type').default('plain').notNull(), // 'plain' | 'habit' | 'collection'
   customField: jsonb('custom_field').$type<TagCustomFieldRow | null>(),
   /** Home çalışma alanı (space). NULL = the owner's default space. */
   spaceId: text('space_id'),

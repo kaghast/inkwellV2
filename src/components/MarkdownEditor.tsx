@@ -451,7 +451,7 @@ export default function MarkdownEditor({
   const [mobileBlockFilter, setMobileBlockFilter] = useState("");
   const dragHighlightElRef = useRef<HTMLElement | null>(null);
 
-  // Pending parenthesized value prompt for habit / timelog tags (via drop or # autocomplete)
+  // Pending parenthesized value prompt for habit tags (via drop or # autocomplete)
   const [pendingTagPrompt, setPendingTagPrompt] = useState<
     | { mode: "drop"; target: TagValuePromptTarget; item: SidebarDropItem; targetBlockId: string | null; baseSerialized: string }
     | { mode: "inline"; target: TagValuePromptTarget; triggerSnapshot: ActiveInlineTrigger }
@@ -929,11 +929,11 @@ export default function MarkdownEditor({
         }
       }
 
-      // If a habit or timelog tag is dropped without a value, prompt the user for the value first
+      // If a habit tag is dropped without a value, prompt the user for the value first
       if (
         item.type === "tag" &&
         !item.value &&
-        (item.tagType === "habit" || item.tagType === "timelog")
+        item.tagType === "habit"
       ) {
         setPendingTagPrompt({
           mode: "drop",

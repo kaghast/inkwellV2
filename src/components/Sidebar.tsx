@@ -24,7 +24,7 @@ import {
   FileText,
   Settings,
   Flame,
-  Clock,
+  Library,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -51,6 +51,7 @@ import LocationPicker from "@/components/LocationPicker";
 import TagSettingsDialog from "@/components/TagSettingsDialog";
 import { setActiveSidebarDragItem, type SidebarDropItem } from "@/lib/blokContent";
 import { TAG_TYPE_LABELS, normalizeTagCustomField, normalizeTagType } from "@/lib/tagValues";
+import { tagPath } from "@/lib/tagCollections";
 
 export type RowFilterType = "tag" | "person" | "location" | "sticker" | "phrase";
 export type SidebarTab = "tags" | "people" | "locations" | "stickers" | "phrases";
@@ -303,9 +304,9 @@ function EditableRow({
               <span title={TAG_TYPE_LABELS.habit} className="inline-flex shrink-0">
                 <Flame className="w-3.5 h-3.5 text-amber-500" />
               </span>
-            ) : filterType === "tag" && tagObj?.tag_type === "timelog" ? (
-              <span title={TAG_TYPE_LABELS.timelog} className="inline-flex shrink-0">
-                <Clock className="w-3.5 h-3.5 text-emerald-500" />
+            ) : filterType === "tag" && tagObj?.tag_type === "collection" ? (
+              <span title={TAG_TYPE_LABELS.collection} className="inline-flex shrink-0">
+                <Library className="w-3.5 h-3.5 text-teal-500" />
               </span>
             ) : (
               <Icon className="w-3.5 h-3.5 shrink-0" style={iconColor ? { color: iconColor } : undefined} />
@@ -1045,7 +1046,7 @@ export default function Sidebar({
                 key={tag.tag_id}
                 icon={Hash}
                 label={tag.name}
-                to={`/tag/${encodeURIComponent(tag.name)}`}
+                to={tagPath(tag)}
                 filterType="tag"
                 filterValue={tag.name}
                 itemId={tag.tag_id}
@@ -1290,7 +1291,7 @@ export default function Sidebar({
                       key={tag.tag_id}
                       icon={Hash}
                       label={tag.name}
-                      to={`/tag/${encodeURIComponent(tag.name)}`}
+                      to={tagPath(tag)}
                       filterType="tag"
                       filterValue={tag.name}
                       itemId={tag.tag_id}

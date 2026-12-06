@@ -17,14 +17,15 @@ import { useWorkspace } from "@/contexts/WorkspaceContext";
 import {
   MAX_SERIES,
   NO_AREA_KEY,
+  NO_TAG_KEY,
   OTHER_KEY,
   buildChartRows,
   filterByTags,
   formatMinutes,
   niceMinuteTicks,
-  noteTagCounts,
   seriesOrder,
   seriesTotals,
+  tagUsage,
   type ChartRow,
   type Granularity,
   type GroupBy,
@@ -33,7 +34,8 @@ import {
 } from "@/lib/timelogReport";
 
 interface ReportData {
-  timelog_tags: Array<{ tag_id: string; name: string; color: string | null; archived: boolean }>;
+  /** Timelog notes in the space, whatever their date. */
+  timelog_notes: number;
   areas: TimelogAreaRef[];
   entries: TimelogEntry[];
 }
@@ -118,9 +120,8 @@ export default function ReportsPage() {
     };
   }, [from, to, scopeSpaceId, rangeValid]);
 
-  const timelogSet = useMemo(() => new Set((data?.timelog_tags || []).map((t) => t.name.toLowerCase())), [data]);
   const allEntries = data?.entries || [];
-  const entries = useMemo(() => filterByTags(allEntries, selectedTags, timelogSet), [allEntries, selectedTags, timelogSet]);
+  const entries = useMemo(() => filterByTags(allEntries, selectedTags), [allEntries, selectedTags]);
 
   // Series identity is fixed by the date range, so a tag filter never repaints the survivors
   const series = useMemo(() => seriesOrder(allEntries, groupBy), [allEntries, groupBy]);
@@ -130,6 +131,7 @@ export default function ReportsPage() {
   const areaById = useMemo(() => new Map((data?.areas || []).map((a) => [a.area_id, a])), [data]);
   const labelOf = (key: string): string => {
     if (key === OTHER_KEY) return "Diğer";
+    if (key === NO_TAG_KEY) return "Etiketsiz";
     if (groupBy === "tag") return `#${key}`;
     if (key === NO_AREA_KEY) return "Alansız";
     const a = areaById.get(key);
@@ -138,19 +140,18 @@ export default function ReportsPage() {
     return parent ? `${parent.name} › ${a.name}` : a.name;
   };
 
-  const totals = useMemo(() => seriesTotals(entries, groupBy), [entries, groupBy]);
+  const totals = useMemo(() => seriesTotals(entries, groupBy, selectedTags), [entries, groupBy, selectedTags]);
   const totalMinutes = entries.reduce((s, e) => s + e.minutes, 0);
   const activeDays = new Set(entries.map((e) => e.day)).size;
-  const noteCount = new Set(entries.map((e) => e.note_id)).size;
-  const areaDoubleCount = groupBy === "area" && entries.some((e) => e.area_ids.length > 1);
+  const doubleCount = groupBy === "area" ? entries.some((e) => e.area_ids.length > 1) : entries.some((e) => e.tags.length > 1);
 
   const rows = useMemo(() => {
     const out: Record<Granularity, ChartRow[]> = { day: [], month: [], quarter: [] };
-    for (const c of CHARTS) out[c.g] = buildChartRows(entries, groupBy, c.g, series, rangeValid ? { from, to } : null);
+    for (const c of CHARTS) out[c.g] = buildChartRows(entries, groupBy, c.g, series, rangeValid ? { from, to } : null, selectedTags);
     return out;
-  }, [entries, groupBy, series, from, to, rangeValid]);
+  }, [entries, groupBy, series, from, to, rangeValid, selectedTags]);
 
-  // Stacked height can exceed the real total when a note sits in several areas
+  // Stacked height can exceed the real total when a note has several tags or areas
   const ticks = useMemo(() => {
     const out = {} as Record<Granularity, number[]>;
     for (const c of CHARTS) {
@@ -160,12 +161,7 @@ export default function ReportsPage() {
     return out;
   }, [rows, series]);
 
-  const noteTags = useMemo(() => noteTagCounts(allEntries, timelogSet), [allEntries, timelogSet]);
-  const usedTimelogTags = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const e of allEntries) m.set(e.tag, (m.get(e.tag) || 0) + e.minutes);
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  }, [allEntries]);
+  const usedTags = useMemo(() => tagUsage(allEntries), [allEntries]);
 
   const toggleTag = (t: string) => setSelectedTags((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
   const applyPreset = (key: string) => {
@@ -245,31 +241,23 @@ export default function ReportsPage() {
       </div>
 
       <div>
-        <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          <Timer className="h-3.5 w-3.5" /> Timelog etiketleri
-        </h3>
-        {usedTimelogTags.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">Bu aralıkta kayıt yok.</p>
-        ) : (
-          <div className="space-y-0.5">
-            {usedTimelogTags.map(([t, min]) => (
-              <TagCheck key={t} tag={t} checked={selectedTags.includes(t)} onToggle={toggleTag} meta={formatMinutes(min)} swatch={groupBy === "tag" ? colorOf(series.folded.has(t) ? OTHER_KEY : t) : undefined} />
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div>
         <h3 className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          <Tags className="h-3.5 w-3.5" /> Not etiketleri
+          <Tags className="h-3.5 w-3.5" /> Etiketler
         </h3>
-        <p className="mb-2 text-[11px] text-muted-foreground">Timelog notlarında geçen diğer etiketler. Seçilirse yalnızca bu etiketleri taşıyan notlar sayılır.</p>
-        {noteTags.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">Timelog notlarında başka etiket yok.</p>
+        <p className="mb-2 text-[11px] text-muted-foreground">Timelog notlarındaki etiketler. Seçilirse yalnızca bu etiketlerden birini taşıyan notlar sayılır.</p>
+        {usedTags.length === 0 ? (
+          <p className="text-[11px] text-muted-foreground">Bu aralıktaki timelog notlarında etiket yok.</p>
         ) : (
-          <div className="max-h-72 space-y-0.5 overflow-y-auto pr-1">
-            {noteTags.map(({ tag, notes }) => (
-              <TagCheck key={tag} tag={tag} checked={selectedTags.includes(tag)} onToggle={toggleTag} meta={`${notes} not`} />
+          <div className="max-h-96 space-y-0.5 overflow-y-auto pr-1">
+            {usedTags.map(({ tag, notes, minutes }) => (
+              <TagCheck
+                key={tag}
+                tag={tag}
+                checked={selectedTags.includes(tag)}
+                onToggle={toggleTag}
+                meta={`${formatMinutes(minutes)} · ${notes} not`}
+                swatch={groupBy === "tag" ? colorOf(series.folded.has(tag) ? OTHER_KEY : tag) : undefined}
+              />
             ))}
           </div>
         )}
@@ -277,7 +265,7 @@ export default function ReportsPage() {
     </div>
   );
 
-  const hasTimelogTags = (data?.timelog_tags.length || 0) > 0;
+  const hasTimelogNotes = (data?.timelog_notes || 0) > 0;
 
   return (
     <div className="min-h-screen bg-background text-foreground antialiased">
@@ -362,16 +350,16 @@ export default function ReportsPage() {
               <div className="flex items-center gap-2 py-16 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Rapor hazırlanıyor…
               </div>
-            ) : !hasTimelogTags ? (
+            ) : !hasTimelogNotes ? (
               <div className="rounded-xl border border-dashed border-border bg-card/40 p-8 text-center" data-testid="reports-empty-setup">
                 <Timer className="mx-auto h-8 w-8 text-muted-foreground" />
-                <h3 className="mt-3 font-semibold">Henüz Timelog etiketin yok</h3>
+                <h3 className="mt-3 font-semibold">Henüz Timelog notun yok</h3>
                 <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-                  Kenar çubuğundaki etiket ayarlarından bir etiketin türünü <b>Timelog</b> yap, sonra notlarına süreyi dakika olarak yaz:{" "}
-                  <code className="rounded bg-muted px-1">#kodlama(45)</code>.
+                  Yeni bir not oluştururken tipini <b>Timelog</b> seç ve <b>Süre (dk)</b> alanına harcadığın süreyi yaz. Notun tarihi, etiketleri ve
+                  alanları rapora göre gruplanır.
                 </p>
-                <Link to="/all-notes" className="mt-3 inline-block text-sm text-primary hover:underline">
-                  Notlara git
+                <Link to="/new" className="mt-3 inline-block text-sm text-primary hover:underline">
+                  Yeni not
                 </Link>
               </div>
             ) : (
@@ -379,7 +367,7 @@ export default function ReportsPage() {
                 <div className={`grid grid-cols-2 gap-3 sm:grid-cols-4 ${loading ? "opacity-60" : ""}`}>
                   <Stat icon={Clock} label="Toplam süre" value={formatMinutes(totalMinutes)} testId="reports-total" />
                   <Stat icon={Hash} label="Kayıt" value={String(entries.length)} />
-                  <Stat icon={BarChart3} label="Not" value={String(noteCount)} />
+                  <Stat icon={BarChart3} label="Etiket" value={String(new Set(entries.flatMap((e) => e.tags)).size)} />
                   <Stat icon={Timer} label="Günlük ortalama" value={activeDays ? formatMinutes(totalMinutes / activeDays) : "—"} hint={activeDays ? `${activeDays} aktif gün` : undefined} />
                 </div>
 
@@ -445,8 +433,10 @@ export default function ReportsPage() {
                     <div className="rounded-xl border border-border bg-card" data-testid="reports-table">
                       <div className="border-b border-border/70 px-4 py-2.5">
                         <h3 className="text-sm font-semibold">{groupBy === "tag" ? "Etiketlere göre toplam" : "Alanlara göre toplam"}</h3>
-                        {areaDoubleCount && (
-                          <p className="text-[11px] text-muted-foreground">Birden fazla alandaki notların süresi her alanda ayrı sayılır.</p>
+                        {doubleCount && (
+                          <p className="text-[11px] text-muted-foreground">
+                            {groupBy === "area" ? "Birden fazla alandaki notların süresi her alanda ayrı sayılır." : "Birden fazla etiketi olan notların süresi her etikette ayrı sayılır."}
+                          </p>
                         )}
                       </div>
                       <table className="w-full text-sm">
@@ -459,7 +449,7 @@ export default function ReportsPage() {
                                 <td className="px-4 py-2">
                                   <span className="inline-flex items-center gap-2">
                                     <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colorOf(key) }} />
-                                    {groupBy === "tag" ? `#${t.key}` : labelOf(t.key)}
+                                    {labelOf(t.key)}
                                   </span>
                                 </td>
                                 <td className="w-1/3 px-2 py-2">

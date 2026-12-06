@@ -1,7 +1,8 @@
-// Shared isomorphic helpers for typed tags (plain, habit, timelog) and
-// parenthesized block tag values: `#etiket`, `#etiket(true)`, `#etiket(25)`, `#kodlama(45)`.
+// Shared isomorphic helpers for typed tags (plain, habit, collection) and
+// parenthesized block tag values: `#etiket`, `#etiket(true)`, `#etiket(25)`.
+// Time tracking is a note type (Timelog), not a tag type.
 
-export type TagType = "plain" | "habit" | "timelog";
+export type TagType = "plain" | "habit" | "collection";
 export type HabitValueType = "boolean" | "number";
 
 export interface TagCustomField {
@@ -30,18 +31,18 @@ export interface TagOccurrence {
   index: number;
 }
 
-export const TAG_TYPES: ReadonlyArray<TagType> = ["plain", "habit", "timelog"];
+export const TAG_TYPES: ReadonlyArray<TagType> = ["plain", "habit", "collection"];
 
 export const TAG_TYPE_LABELS: Record<TagType, string> = {
   plain: "Düz Metin",
   habit: "Alışkanlık",
-  timelog: "Timelog",
+  collection: "Koleksiyon",
 };
 
 export const TAG_TYPE_DESCRIPTIONS: Record<TagType, string> = {
   plain: "Standart etiket. Bloğa eklendiğinde herhangi bir değer gerekmez.",
   habit: "Not içinden günlük takip edilir. Bloğa eklendiğinde parantez içinde değer girilir.",
-  timelog: "Süre takibi etiketi. Bloğa eklendiğinde dakika cinsinden sayısal değer girilir.",
+  collection: "Bu etiketi taşıyan notlar bir liste olarak görüntülenir. Arşivlenen notlar listede görünmez.",
 };
 
 /**
@@ -65,7 +66,8 @@ export function normalizeTagName(raw: string): string {
 }
 
 export function normalizeTagType(raw: unknown): TagType {
-  if (raw === "habit" || raw === "timelog" || raw === "plain") return raw;
+  if (raw === "habit" || raw === "collection" || raw === "plain") return raw;
+  // Anything else (including the retired "timelog" tag type) is a plain tag
   return "plain";
 }
 
@@ -89,7 +91,7 @@ export function normalizeTagCustomField(
 
 export function tagRequiresValue(tag?: Pick<TypedTagLike, "tag_type"> | null): boolean {
   const t = normalizeTagType(tag?.tag_type);
-  return t === "habit" || t === "timelog";
+  return t === "habit";
 }
 
 export function parseBooleanHabitValue(raw: string | null | undefined): boolean | null {
@@ -128,17 +130,9 @@ export function validateTagValue(
   customField: TagCustomField | null | undefined,
   rawValue: string
 ): TagValueValidationResult {
-  if (tagType === "plain") {
+  if (tagType !== "habit") {
     const trimmed = String(rawValue || "").trim();
     return { ok: true, canonical: trimmed ? trimmed : null };
-  }
-
-  if (tagType === "timelog") {
-    const num = parseNumericTagValue(rawValue);
-    if (num === null || num <= 0) {
-      return { ok: false, canonical: null, error: "Timelog için dakika cinsinden pozitif bir sayı girin." };
-    }
-    return { ok: true, canonical: String(Math.round(num * 100) / 100) };
   }
 
   // habit
@@ -204,10 +198,6 @@ export function formatDisplayTagValue(
   tag?: Pick<TypedTagLike, "tag_type" | "custom_field"> | null
 ): string {
   const type = normalizeTagType(tag?.tag_type);
-  if (type === "timelog") {
-    const n = parseNumericTagValue(rawValue);
-    return n !== null ? `${n} dk` : rawValue;
-  }
   if (type === "habit") {
     if (tag?.custom_field?.valueType === "number") {
       const unit = tag.custom_field.unit ? ` ${tag.custom_field.unit}` : "";

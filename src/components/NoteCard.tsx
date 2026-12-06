@@ -307,7 +307,7 @@ export default function NoteCard({
     if (
       item.type === "tag" &&
       !item.value &&
-      (item.tagType === "habit" || item.tagType === "timelog")
+      item.tagType === "habit"
     ) {
       setPendingBlockDrop({ blockId, item });
       return;
@@ -922,7 +922,7 @@ export default function NoteCard({
         }}
       />
 
-      {/* Required Tag Value Modal (Habit / Timelog dropped onto a block) */}
+      {/* Required Tag Value Modal (Habit dropped onto a block) */}
       <TagValueDialog
         open={Boolean(pendingBlockDrop)}
         target={

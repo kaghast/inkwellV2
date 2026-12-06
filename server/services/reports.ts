@@ -1,10 +1,12 @@
-// Reports: timelog entries (`#tag(45)` = 45 minutes on a timelog-typed tag)
-// collected from the user's notes. Aggregation (day / month / quarter, by tag
+// Reports: timelog entries, one per note of the "Timelog" note type, with the
+// minutes from its duration field. Aggregation (day / month / quarter, by tag
 // or by area) happens in the browser so filters react instantly.
 import { and, eq } from "drizzle-orm";
-import { db, notes, tags, areas } from "../../src/db/index";
+import { db, notes, areas, tags } from "../../src/db/index";
 import { blokToPlainText } from "../../src/lib/blokContent";
-import { parseTagOccurrences, parseNumericTagValue } from "../../src/lib/tagValues";
+import { parseNumericTagValue, parseTagOccurrences } from "../../src/lib/tagValues";
+import { TIMELOG_DURATION_FIELD, TIMELOG_TYPE_ID } from "../../src/lib/objectTypes";
+import { timelogMinutes } from "../../src/lib/timelogReport";
 import { ensurePersonalWorkspace, ALL_SPACES } from "./workspaces";
 
 export interface TimelogEntry {
@@ -12,12 +14,10 @@ export interface TimelogEntry {
   title: string;
   /** YYYY-MM-DD of the note. */
   day: string;
-  /** Timelog tag name (lowercase, no '#'). */
-  tag: string;
   minutes: number;
   area_ids: string[];
-  /** Every tag of the note, for filtering. */
-  note_tags: string[];
+  /** The note's tags (lowercase, no '#'). */
+  tags: string[];
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -29,60 +29,97 @@ export async function timelogReport(
   const from = opts.from && DAY_RE.test(opts.from) ? opts.from : null;
   const to = opts.to && DAY_RE.test(opts.to) ? opts.to : null;
 
-  const [tagRows, areaRows] = await Promise.all([
-    db.select().from(tags).where(and(eq(tags.userId, userId), eq(tags.tagType, "timelog"))),
-    db.select().from(areas).where(eq(areas.userId, userId)),
-  ]);
-  const timelogTags = new Map<string, (typeof tagRows)[number]>(tagRows.map((t: any) => [t.name.toLowerCase(), t]));
-
-  const entries: TimelogEntry[] = [];
-  if (timelogTags.size > 0) {
-    const rows = await db
+  const [rows, areaRows] = await Promise.all([
+    db
       .select({
         noteId: notes.noteId,
         title: notes.title,
         date: notes.date,
-        content: notes.content,
         tags: notes.tags,
         areaIds: notes.areaIds,
         spaceId: notes.spaceId,
-        isEncrypted: notes.isEncrypted,
+        customFields: notes.customFields,
       })
       .from(notes)
-      .where(eq(notes.userId, userId));
+      .where(and(eq(notes.userId, userId), eq(notes.noteTypeId, TIMELOG_TYPE_ID))),
+    db.select().from(areas).where(eq(areas.userId, userId)),
+  ]);
 
-    let defaultSpaceId: string | null = null;
-    const scope = opts.spaceId && opts.spaceId !== ALL_SPACES ? opts.spaceId : null;
-    if (scope) defaultSpaceId = (await ensurePersonalWorkspace(userId)).defaultSpaceId;
+  const scope = opts.spaceId && opts.spaceId !== ALL_SPACES ? opts.spaceId : null;
+  const defaultSpaceId = scope ? (await ensurePersonalWorkspace(userId)).defaultSpaceId : null;
 
-    for (const n of rows) {
-      if (n.isEncrypted || !n.content) continue;
-      if (scope && (n.spaceId || defaultSpaceId) !== scope) continue;
-      const day = String(n.date || "").slice(0, 10);
-      if (!DAY_RE.test(day)) continue;
-      if ((from && day < from) || (to && day > to)) continue;
-      const plain = blokToPlainText(n.content, { includeCode: false });
-      for (const occ of parseTagOccurrences(plain)) {
-        if (!timelogTags.has(occ.tag)) continue;
-        const minutes = parseNumericTagValue(occ.rawValue);
-        if (minutes === null || minutes <= 0) continue;
-        entries.push({
-          note_id: n.noteId,
-          title: n.title || "",
-          day,
-          tag: occ.tag,
-          minutes,
-          area_ids: n.areaIds || [],
-          note_tags: (n.tags || []).map((t: string) => t.toLowerCase()),
-        });
-      }
-    }
+  let timelogNotes = 0;
+  const entries: TimelogEntry[] = [];
+  for (const n of rows) {
+    if (scope && (n.spaceId || defaultSpaceId) !== scope) continue;
+    timelogNotes += 1;
+    const day = String(n.date || "").slice(0, 10);
+    if (!DAY_RE.test(day)) continue;
+    if ((from && day < from) || (to && day > to)) continue;
+    const minutes = timelogMinutes(n.customFields);
+    if (minutes === null) continue;
+    entries.push({
+      note_id: n.noteId,
+      title: n.title || "",
+      day,
+      minutes,
+      area_ids: n.areaIds || [],
+      tags: [...new Set<string>((n.tags || []).map((t: string) => t.toLowerCase()))],
+    });
   }
 
   entries.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   return {
-    timelog_tags: [...timelogTags.values()].map((t: any) => ({ tag_id: t.tagId, name: t.name, color: t.color || null, archived: Boolean(t.archived) })),
+    /** Timelog notes in the space, whatever their date (drives the setup hint). */
+    timelog_notes: timelogNotes,
     areas: areaRows.map((a: any) => ({ area_id: a.areaId, name: a.name, parent_id: a.parentId || null, color: a.color || null })),
     entries,
   };
+}
+
+/**
+ * One-off: time used to be logged with "timelog"-typed tags (`#kodlama(45)`).
+ * Timelog is now a note type, so notes that logged minutes that way become
+ * Timelog notes (duration = the sum of their logged minutes) and the tags
+ * become plain tags. Notes that already have another type keep it.
+ */
+export async function migrateTimelogTagsToNotes(): Promise<{ notes: number; skipped: number; tags: number }> {
+  const timelogTags = await db.select({ userId: tags.userId, name: tags.name }).from(tags).where(eq(tags.tagType, "timelog"));
+  const byUser = new Map<string, Set<string>>();
+  for (const t of timelogTags) {
+    if (!t.userId) continue;
+    let set = byUser.get(t.userId);
+    if (!set) byUser.set(t.userId, (set = new Set()));
+    set.add(String(t.name).toLowerCase());
+  }
+
+  let converted = 0;
+  let skipped = 0;
+  for (const [userId, names] of byUser) {
+    const rows = await db
+      .select({ noteId: notes.noteId, content: notes.content, noteTypeId: notes.noteTypeId, customFields: notes.customFields, isEncrypted: notes.isEncrypted })
+      .from(notes)
+      .where(eq(notes.userId, userId));
+    for (const n of rows) {
+      if (n.isEncrypted || !n.content) continue;
+      let minutes = 0;
+      for (const occ of parseTagOccurrences(blokToPlainText(n.content, { includeCode: false }))) {
+        if (!names.has(occ.tag)) continue;
+        const m = parseNumericTagValue(occ.rawValue);
+        if (m !== null && m > 0) minutes += m;
+      }
+      if (minutes <= 0) continue;
+      if (n.noteTypeId && n.noteTypeId !== "type_plain" && n.noteTypeId !== TIMELOG_TYPE_ID) {
+        skipped += 1;
+        continue;
+      }
+      await db
+        .update(notes)
+        .set({ noteTypeId: TIMELOG_TYPE_ID, customFields: { ...(n.customFields || {}), [TIMELOG_DURATION_FIELD]: Math.round(minutes * 100) / 100 } })
+        .where(eq(notes.noteId, n.noteId));
+      converted += 1;
+    }
+  }
+  await db.update(tags).set({ tagType: "plain" }).where(eq(tags.tagType, "timelog"));
+  return { notes: converted, skipped, tags: timelogTags.length };
 }

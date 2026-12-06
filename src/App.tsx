@@ -26,6 +26,7 @@ import InboxPage from "@/pages/InboxPage";
 import TodayPage from "@/pages/TodayPage";
 import SpacesPage from "@/pages/SpacesPage";
 import ReportsPage from "@/pages/ReportsPage";
+import TagCollectionPage from "@/pages/TagCollectionPage";
 import AskPage from "@/pages/AskPage";
 import MonthPage from "@/pages/journal/MonthPage";
 import FutureLogPage from "@/pages/journal/FutureLogPage";
@@ -89,6 +90,7 @@ function AppRoutes() {
       <Route path="/month/:date" element={<ProtectedRoute><Dashboard mode="month" /></ProtectedRoute>} />
       <Route path="/category/:id" element={<ProtectedRoute><Dashboard mode="category" /></ProtectedRoute>} />
       <Route path="/tag/:name" element={<ProtectedRoute><Dashboard mode="tag" /></ProtectedRoute>} />
+      <Route path="/collection/:name" element={<ProtectedRoute><TagCollectionPage /></ProtectedRoute>} />
       <Route path="/person/:name" element={<ProtectedRoute><Dashboard mode="person" /></ProtectedRoute>} />
       <Route path="/location/:id" element={<ProtectedRoute><Dashboard mode="location" /></ProtectedRoute>} />
       <Route path="/note/:id" element={<ProtectedRoute><NoteDetail /></ProtectedRoute>} />

@@ -30,7 +30,7 @@ import {
 import { runMigrations, runOnce } from "./src/db/migrations";
 import { initPgvector } from "./server/services/vectorStore";
 import { createWorkspaceRouter } from "./server/http/workspaceRoutes";
-import { timelogReport } from "./server/services/reports";
+import { migrateTimelogTagsToNotes, timelogReport } from "./server/services/reports";
 import { createSaasRouter } from "./server/http/saasRoutes";
 import { checkQuota } from "./server/services/billing";
 import { objectRole, visibleObjectsSql } from "./server/services/teams";
@@ -3684,7 +3684,7 @@ api.delete("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Resp
 });
 
 // ---------------------------------------------------------------------------
-// Tags Endpoints (includes typed tags: plain, habit, timelog)
+// Tags Endpoints (includes typed tags: plain, habit, collection)
 // ---------------------------------------------------------------------------
 function serializeTagRow(t: typeof tags.$inferSelect) {
   const tagType = normalizeTagType(t.tagType);
@@ -4807,6 +4807,10 @@ async function startServer() {
     });
     await runOnce("2026_11_28_014_visual_modes_to_blok_blocks", async () => {
       await migrateVisualModesToBlokBlocks();
+    });
+    await runOnce("2026_12_06_016_timelog_tags_to_notes", async () => {
+      const r = await migrateTimelogTagsToNotes();
+      console.log(`[Migrations] timelog: ${r.notes} notes converted, ${r.skipped} kept their type, ${r.tags} tags made plain`);
     });
     // Optional: pgvector on Postgres servers that have the extension
     await initPgvector(Boolean(pool));

@@ -31,7 +31,9 @@ import {
   TAG_WITH_VALUE_RE,
   extractTagNamesFromText,
   formatTagWithValue,
+  normalizeTagType,
   parseTagOccurrences,
+  tagRequiresValue,
   validateTagValue,
 } from "../src/lib/tagValues";
 import { extractCommentsFromContent, embedCommentsIntoContent } from "../src/lib/comments";
@@ -1090,7 +1092,7 @@ describe("Blok JSON editor content & Markdown migration", () => {
   });
 });
 
-describe("typed tags (plain, habit, timelog) and parenthesized values", () => {
+describe("typed tags (plain, habit, collection) and parenthesized values", () => {
   test("parses #tag and #tag(value) occurrences and extracts clean tag names", () => {
     const sample = "Sabah #koşu(true) sonra #kitap(25) ve #kodlama(45) #genel";
     const occ = parseTagOccurrences(sample);
@@ -1109,7 +1111,7 @@ describe("typed tags (plain, habit, timelog) and parenthesized values", () => {
     assert.match("#kodlama(45)", TAG_WITH_VALUE_RE);
   });
 
-  test("validates plain, boolean habit, numeric habit, and timelog values", () => {
+  test("validates plain, boolean habit, numeric habit, and collection values", () => {
     assert.equal(validateTagValue("plain", null, "").ok, true);
 
     const boolOk = validateTagValue("habit", { valueType: "boolean" }, "true");
@@ -1125,11 +1127,28 @@ describe("typed tags (plain, habit, timelog) and parenthesized values", () => {
     assert.equal(validateTagValue("habit", { valueType: "number" }, "-5").ok, false);
     assert.equal(validateTagValue("habit", { valueType: "number" }, "").ok, false);
 
-    const timeOk = validateTagValue("timelog", null, "45");
-    assert.equal(timeOk.ok, true);
-    assert.equal(timeOk.canonical, "45");
-    assert.equal(validateTagValue("timelog", null, "0").ok, false);
-    assert.equal(validateTagValue("timelog", null, "abc").ok, false);
+    // Collection tags take no value; the retired "timelog" tag type reads as plain
+    assert.equal(validateTagValue("collection", null, "").ok, true);
+    assert.equal(normalizeTagType("collection"), "collection");
+    assert.equal(normalizeTagType("timelog"), "plain");
+    assert.equal(tagRequiresValue({ tag_type: "collection" }), false);
+  });
+
+  test("collection tags open a list of their non-archived notes", async () => {
+    const { collectionNotes, tagPath } = await import("../src/lib/tagCollections");
+    assert.equal(tagPath({ name: "okunacaklar", tag_type: "collection" }), "/collection/okunacaklar");
+    assert.equal(tagPath({ name: "iş", tag_type: "plain" }), "/tag/i%C5%9F");
+    const n = (id: string, date: string, tags: string[], extra: Record<string, any> = {}) => ({ note_id: id, title: id, date, tags, ...extra });
+    const notes = [
+      n("a", "2026-01-01", ["Okunacaklar"]),
+      n("b", "2026-03-01", ["okunacaklar", "roman"]),
+      n("c", "2026-02-01", ["okunacaklar"], { archived: true }),
+      n("d", "2026-02-15", ["okunacaklar"], { pinned: true }),
+      n("e", "2026-04-01", ["başka"]),
+    ];
+    assert.deepEqual(collectionNotes(notes, "okunacaklar").map((x) => x.note_id), ["d", "b", "a"]);
+    assert.deepEqual(collectionNotes(notes, "#okunacaklar", { sort: "oldest" }).map((x) => x.note_id), ["d", "a", "b"]);
+    assert.deepEqual(collectionNotes(notes, "okunacaklar", { query: "B" }).map((x) => x.note_id), ["b"]);
   });
 });
 
@@ -1200,14 +1219,13 @@ describe("çalışma alanı scope for list requests", () => {
   });
 });
 describe("timelog report aggregation", () => {
-  const e = (day: string, tag: string, minutes: number, extra: Partial<Record<string, any>> = {}) => ({
-    note_id: extra.note_id || `n_${day}_${tag}`,
+  const e = (day: string, minutes: number, tags: string[] = [], extra: Partial<Record<string, any>> = {}) => ({
+    note_id: extra.note_id || `n_${day}_${tags.join("_")}`,
     title: "",
     day,
-    tag,
     minutes,
     area_ids: extra.area_ids || [],
-    note_tags: extra.note_tags || [tag],
+    tags,
   });
 
   test("buckets days into months and quarters, keeping empty periods", async () => {
@@ -1222,23 +1240,37 @@ describe("timelog report aggregation", () => {
     assert.equal(bucketLabel("2026-02", "month"), "Şub 2026");
   });
 
-  test("timelog tags keep only their minutes; other tags keep whole notes", async () => {
-    const { filterByTags } = await import("../src/lib/timelogReport");
-    const timelog = new Set(["kod", "okuma"]);
-    const rows = [
-      e("2026-01-01", "kod", 30, { note_id: "a", note_tags: ["kod", "okuma", "proje"] }),
-      e("2026-01-01", "okuma", 20, { note_id: "a", note_tags: ["kod", "okuma", "proje"] }),
-      e("2026-01-02", "kod", 10, { note_id: "b", note_tags: ["kod"] }),
-    ];
-    assert.equal(filterByTags(rows, [], timelog).length, 3);
-    assert.deepEqual(filterByTags(rows, ["kod"], timelog).map((r) => r.minutes), [30, 10]);
-    assert.deepEqual(filterByTags(rows, ["proje"], timelog).map((r) => r.minutes), [30, 20]);
-    assert.deepEqual(filterByTags(rows, ["kod", "proje"], timelog).map((r) => r.minutes), [30]);
+  test("reads minutes from the Timelog note type's duration field", async () => {
+    const { timelogMinutes } = await import("../src/lib/timelogReport");
+    const { SYSTEM_TYPE_BY_KEY, TIMELOG_TYPE_ID, TIMELOG_DURATION_FIELD } = await import("../src/lib/objectTypes");
+    assert.equal(SYSTEM_TYPE_BY_KEY.timelog.type_id, TIMELOG_TYPE_ID);
+    assert.equal(SYSTEM_TYPE_BY_KEY.timelog.fields[0].id, TIMELOG_DURATION_FIELD);
+    assert.equal(timelogMinutes({ duration: 45 }), 45);
+    assert.equal(timelogMinutes({ duration: "90" }), 90);
+    assert.equal(timelogMinutes({ duration: "30 dk" }), 30);
+    assert.equal(timelogMinutes({ duration: 0 }), null);
+    assert.equal(timelogMinutes({ duration: "abc" }), null);
+    assert.equal(timelogMinutes({}), null);
+  });
+
+  test("tag filter keeps notes with any selected tag and limits tag series to the selection", async () => {
+    const { filterByTags, tagUsage, groupKeys, NO_TAG_KEY } = await import("../src/lib/timelogReport");
+    const rows = [e("2026-01-01", 30, ["kod", "proje"], { note_id: "a" }), e("2026-01-02", 10, ["kod"], { note_id: "b" }), e("2026-01-03", 5, [], { note_id: "c" })];
+    assert.equal(filterByTags(rows, []).length, 3);
+    assert.deepEqual(filterByTags(rows, ["proje"]).map((r) => r.note_id), ["a"]);
+    assert.deepEqual(filterByTags(rows, ["kod", "proje"]).map((r) => r.note_id), ["a", "b"]);
+    assert.deepEqual(tagUsage(rows), [
+      { tag: "kod", notes: 2, minutes: 40 },
+      { tag: "proje", notes: 1, minutes: 30 },
+    ]);
+    assert.deepEqual(groupKeys(rows[0], "tag"), ["kod", "proje"]);
+    assert.deepEqual(groupKeys(rows[0], "tag", ["proje"]), ["proje"]);
+    assert.deepEqual(groupKeys(rows[2], "tag"), [NO_TAG_KEY]);
   });
 
   test("stacked rows sum per series, fold extras into Diğer, and count multi-area notes per area", async () => {
     const { buildChartRows, seriesOrder, OTHER_KEY, MAX_SERIES } = await import("../src/lib/timelogReport");
-    const many = Array.from({ length: MAX_SERIES + 2 }, (_, i) => e("2026-04-05", `t${i}`, 100 - i));
+    const many = Array.from({ length: MAX_SERIES + 2 }, (_, i) => e("2026-04-05", 100 - i, [`t${i}`]));
     const order = seriesOrder(many, "tag");
     assert.equal(order.keys.length, MAX_SERIES);
     assert.equal(order.keys[MAX_SERIES - 1], OTHER_KEY);
@@ -1247,7 +1279,7 @@ describe("timelog report aggregation", () => {
     assert.equal(row[OTHER_KEY], 93 + 92 + 91);
     assert.equal(row.total, many.reduce((s, x) => s + x.minutes, 0));
 
-    const areaRows = [e("2026-05-01", "kod", 60, { area_ids: ["a1", "a2"] }), e("2026-05-02", "kod", 15)];
+    const areaRows = [e("2026-05-01", 60, ["kod"], { area_ids: ["a1", "a2"] }), e("2026-05-02", 15, ["kod"])];
     const byArea = buildChartRows(areaRows, "area", "month", seriesOrder(areaRows, "area"), { from: "2026-04-20", to: "2026-05-31" });
     assert.deepEqual(byArea.map((r) => r.bucket), ["2026-04", "2026-05"]);
     assert.equal(byArea[1].a1, 60);

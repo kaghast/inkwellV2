@@ -1,21 +1,33 @@
 // Pure aggregation for the timelog report (Reports > Timelog).
-// Entries come from GET /api/reports/timelog; everything here is synchronous
-// so filters and grouping react instantly in the browser.
+// Entries come from GET /api/reports/timelog: one per note of the "Timelog"
+// note type, with the minutes of its "Süre (dk)" field. Everything here is
+// synchronous so filters and grouping react instantly in the browser.
+
+import { parseNumericTagValue } from "./tagValues";
+import { TIMELOG_DURATION_FIELD } from "./objectTypes";
 
 export interface TimelogEntry {
   note_id: string;
   title: string;
   day: string; // YYYY-MM-DD
-  tag: string;
   minutes: number;
   area_ids: string[];
-  note_tags: string[];
+  /** The note's tags (lowercase, no '#'). */
+  tags: string[];
 }
 
 export interface TimelogAreaRef {
   area_id: string;
   name: string;
   parent_id: string | null;
+}
+
+/** Minutes stored in a timelog note's duration field (number or "45", "45 dk"); null when unset or not positive. */
+export function timelogMinutes(customFields: Record<string, any> | null | undefined): number | null {
+  const raw = customFields?.[TIMELOG_DURATION_FIELD];
+  if (raw === null || raw === undefined || raw === "") return null;
+  const n = typeof raw === "number" ? raw : parseNumericTagValue(String(raw));
+  return n !== null && Number.isFinite(n) && n > 0 ? n : null;
 }
 
 export type Granularity = "day" | "month" | "quarter";
@@ -25,6 +37,7 @@ export type GroupBy = "tag" | "area";
 export const MAX_SERIES = 8;
 export const OTHER_KEY = "__other__";
 export const NO_AREA_KEY = "__none__";
+export const NO_TAG_KEY = "__notag__";
 
 const TR_MONTHS = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
 
@@ -78,45 +91,37 @@ export function bucketRange(from: string, to: string, g: Granularity, maxBuckets
   return out;
 }
 
-/**
- * Tag filter. Selected timelog tags keep only their own minutes; selected
- * other tags keep entries whose note carries at least one of them. Both
- * groups must match when both are used; nothing selected = everything.
- */
-export function filterByTags(
-  entries: TimelogEntry[],
-  selected: string[],
-  timelogTags: ReadonlySet<string>
-): TimelogEntry[] {
-  const wantTimelog = new Set(selected.filter((t) => timelogTags.has(t)));
-  const wantNote = new Set(selected.filter((t) => !timelogTags.has(t)));
-  return entries.filter(
-    (e) =>
-      (wantTimelog.size === 0 || wantTimelog.has(e.tag)) &&
-      (wantNote.size === 0 || e.note_tags.some((t) => wantNote.has(t)))
-  );
+/** Tag filter: notes carrying at least one selected tag; nothing selected = everything. */
+export function filterByTags(entries: TimelogEntry[], selected: string[]): TimelogEntry[] {
+  if (selected.length === 0) return entries;
+  const want = new Set(selected);
+  return entries.filter((e) => e.tags.some((t) => want.has(t)));
 }
 
-/** Non-timelog tags found on timelog notes, most used first. */
-export function noteTagCounts(entries: TimelogEntry[], timelogTags: ReadonlySet<string>): Array<{ tag: string; notes: number }> {
-  const byTag = new Map<string, Set<string>>();
+/** Tags found on timelog notes with their note count and minutes, most used first. */
+export function tagUsage(entries: TimelogEntry[]): Array<{ tag: string; notes: number; minutes: number }> {
+  const byTag = new Map<string, { notes: number; minutes: number }>();
   for (const e of entries) {
-    for (const t of e.note_tags) {
-      if (timelogTags.has(t)) continue;
-      let s = byTag.get(t);
-      if (!s) byTag.set(t, (s = new Set()));
-      s.add(e.note_id);
+    for (const t of new Set(e.tags)) {
+      const cur = byTag.get(t) || { notes: 0, minutes: 0 };
+      cur.notes += 1;
+      cur.minutes += e.minutes;
+      byTag.set(t, cur);
     }
   }
   return [...byTag.entries()]
-    .map(([tag, s]) => ({ tag, notes: s.size }))
-    .sort((a, b) => b.notes - a.notes || a.tag.localeCompare(b.tag, "tr"));
+    .map(([tag, v]) => ({ tag, notes: v.notes, minutes: round(v.minutes) }))
+    .sort((a, b) => b.minutes - a.minutes || a.tag.localeCompare(b.tag, "tr"));
 }
 
-/** Group keys an entry counts towards. A note in several areas counts in each of them. */
-export function groupKeys(e: TimelogEntry, by: GroupBy): string[] {
-  if (by === "tag") return [e.tag];
-  return e.area_ids.length > 0 ? e.area_ids : [NO_AREA_KEY];
+/**
+ * Group keys an entry counts towards. A note with several tags (or areas)
+ * counts in each of them. With a tag filter, only the selected tags are series.
+ */
+export function groupKeys(e: TimelogEntry, by: GroupBy, selectedTags: readonly string[] = []): string[] {
+  if (by === "area") return e.area_ids.length > 0 ? e.area_ids : [NO_AREA_KEY];
+  const tags = selectedTags.length > 0 ? e.tags.filter((t) => selectedTags.includes(t)) : e.tags;
+  return tags.length > 0 ? [...new Set(tags)] : [NO_TAG_KEY];
 }
 
 export interface SeriesTotal {
@@ -125,9 +130,9 @@ export interface SeriesTotal {
 }
 
 /** Totals per group, largest first. */
-export function seriesTotals(entries: TimelogEntry[], by: GroupBy): SeriesTotal[] {
+export function seriesTotals(entries: TimelogEntry[], by: GroupBy, selectedTags: readonly string[] = []): SeriesTotal[] {
   const m = new Map<string, number>();
-  for (const e of entries) for (const k of groupKeys(e, by)) m.set(k, (m.get(k) || 0) + e.minutes);
+  for (const e of entries) for (const k of groupKeys(e, by, selectedTags)) m.set(k, (m.get(k) || 0) + e.minutes);
   return [...m.entries()]
     .map(([key, minutes]) => ({ key, minutes: round(minutes) }))
     .sort((a, b) => b.minutes - a.minutes || a.key.localeCompare(b.key, "tr"));
@@ -152,7 +157,8 @@ export function buildChartRows(
   by: GroupBy,
   g: Granularity,
   series: { keys: string[]; folded: Set<string> },
-  range: { from: string; to: string } | null
+  range: { from: string; to: string } | null,
+  selectedTags: readonly string[] = []
 ): ChartRow[] {
   const keys = range ? bucketRange(range.from, range.to, g) : [];
   const rows = new Map<string, ChartRow>();
@@ -169,7 +175,7 @@ export function buildChartRows(
       row = blank(b);
       rows.set(b, row);
     }
-    for (const k of groupKeys(e, by)) {
+    for (const k of groupKeys(e, by, selectedTags)) {
       const s = series.folded.has(k) ? OTHER_KEY : k;
       if (!series.keys.includes(s)) continue;
       row[s] = round((row[s] as number) + e.minutes);

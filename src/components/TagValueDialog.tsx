@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Check, Clock, Flame, X } from "lucide-react";
+import { Check, Flame, X } from "lucide-react";
 import {
   TAG_TYPE_LABELS,
   formatTagWithValue,
@@ -38,8 +38,6 @@ interface TagValueDialogProps {
   onConfirm: (canonicalValue: string, formattedToken: string) => void;
 }
 
-const TIMELOG_PRESETS = [15, 30, 45, 60, 90];
-
 export default function TagValueDialog({
   open,
   target,
@@ -54,7 +52,6 @@ export default function TagValueDialog({
   const tagType = normalizeTagType(target?.tagType);
   const customField = normalizeTagCustomField(tagType, target?.customField);
   const isBoolHabit = tagType === "habit" && customField?.valueType === "boolean";
-  const isTimelog = tagType === "timelog";
 
   const [boolVal, setBoolVal] = useState<"true" | "false">("true");
   const [numVal, setNumVal] = useState("");
@@ -67,14 +64,14 @@ export default function TagValueDialog({
     } else {
       setBoolVal("true");
     }
-    setNumVal(initialValue !== undefined ? initialValue : isTimelog ? "30" : "");
+    setNumVal(initialValue !== undefined ? initialValue : "");
     setError(null);
-  }, [open, target?.name, isTimelog, initialValue]);
+  }, [open, target?.name, initialValue]);
 
   if (!target) return null;
 
   const rawInput = isBoolHabit ? boolVal : numVal;
-  const preview = formatTagWithValue(target.name, rawInput || (isTimelog ? "30" : "0"));
+  const preview = formatTagWithValue(target.name, rawInput || "0");
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -95,11 +92,7 @@ export default function TagValueDialog({
       >
         <DialogHeader>
           <DialogTitle className="font-serif text-base flex items-center gap-2">
-            {isTimelog ? (
-              <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <Flame className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-            )}
+            <Flame className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             <span className="font-mono">#{target.name}</span>
             <span className="text-xs font-sans font-normal text-muted-foreground">
               · {TAG_TYPE_LABELS[tagType]}
@@ -108,8 +101,6 @@ export default function TagValueDialog({
           <DialogDescription className="text-xs text-muted-foreground">
             {descriptionOverride || subtitle
               ? descriptionOverride || subtitle
-              : isTimelog
-              ? "Bu blok için harcanan süreyi dakika cinsinden girin."
               : isBoolHabit
               ? customField?.name
                 ? `${customField.name} (Evet / Hayır)`
@@ -163,43 +154,22 @@ export default function TagValueDialog({
                   type="number"
                   inputMode="decimal"
                   step="any"
-                  min={isTimelog ? "1" : "0"}
+                  min="0"
                   value={numVal}
                   onChange={(e) => {
                     setNumVal(e.target.value);
                     setError(null);
                   }}
-                  placeholder={isTimelog ? "Dakika (ör. 45)" : "Sayısal değer (ör. 20)"}
+                  placeholder="Sayısal değer (ör. 20)"
                   autoFocus
                   className="text-sm font-mono"
                   data-testid="tag-value-number-input"
                 />
                 <span className="text-xs font-mono text-muted-foreground shrink-0">
-                  {isTimelog ? "dk" : customField?.unit || "adet"}
+                  {customField?.unit || "adet"}
                 </span>
               </div>
 
-              {isTimelog && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {TIMELOG_PRESETS.map((mins) => (
-                    <button
-                      key={mins}
-                      type="button"
-                      onClick={() => {
-                        setNumVal(String(mins));
-                        setError(null);
-                      }}
-                      className={`px-2 py-1 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
-                        numVal === String(mins)
-                          ? "border-primary bg-primary/10 text-primary font-semibold"
-                          : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      {mins} dk
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           )}
 

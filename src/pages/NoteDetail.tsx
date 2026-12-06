@@ -557,7 +557,7 @@ export default function NoteDetail() {
     if (
       item.type === "tag" &&
       !item.value &&
-      (item.tagType === "habit" || item.tagType === "timelog")
+      item.tagType === "habit"
     ) {
       setPendingTagDrop({ blockId, item });
       return;

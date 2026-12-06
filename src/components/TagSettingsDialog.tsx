@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  Clock,
+  Library,
   Flame,
   Hash,
   Loader2,
@@ -62,11 +62,11 @@ const TYPE_OPTIONS: Array<{
     icon: Flame,
   },
   {
-    type: "timelog",
-    label: TAG_TYPE_LABELS.timelog,
-    desc: TAG_TYPE_DESCRIPTIONS.timelog,
-    example: "#kodlama(45)",
-    icon: Clock,
+    type: "collection",
+    label: TAG_TYPE_LABELS.collection,
+    desc: TAG_TYPE_DESCRIPTIONS.collection,
+    example: "#okunacaklar",
+    icon: Library,
   },
 ];
 
@@ -243,8 +243,8 @@ export default function TagSettingsDialog({
                           className={`w-4 h-4 shrink-0 ${
                             opt.type === "habit"
                               ? "text-amber-600 dark:text-amber-400"
-                              : opt.type === "timelog"
-                              ? "text-emerald-600 dark:text-emerald-400"
+                              : opt.type === "collection"
+                              ? "text-teal-600 dark:text-teal-400"
                               : "text-sky-600 dark:text-sky-400"
                           }`}
                         />
@@ -347,13 +347,10 @@ export default function TagSettingsDialog({
             </div>
           )}
 
-          {/* Timelog Note */}
-          {tagType === "timelog" && (
-            <div className="rounded-lg border border-border bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground flex items-center justify-between gap-2">
-              <span>Bloğa eklendiğinde dakika cinsinden sayısal süre istenir.</span>
-              <span className="font-mono text-foreground shrink-0">
-                #{normalizedPreview || "etiket"}(45)
-              </span>
+          {/* Collection Note */}
+          {tagType === "collection" && (
+            <div className="rounded-lg border border-border bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground">
+              Kenar çubuğunda etikete tıklayınca bu etiketi taşıyan notlar liste olarak açılır. Arşivlenen notlar listede görünmez.
             </div>
           )}
 
