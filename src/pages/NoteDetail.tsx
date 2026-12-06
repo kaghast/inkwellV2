@@ -16,6 +16,8 @@ import NoteAreasBar from "@/components/areas/NoteAreasBar";
 import { DriveFilesField } from "@/components/drive/DriveFiles";
 import LocationPicker from "@/components/LocationPicker";
 import { CustomFieldsForm, CustomFieldsView } from "@/components/CustomFieldsRenderer";
+import { TimelogSpanFields, TimelogSpanView, fromLocalInput, toLocalInput, type TimelogSpan } from "@/components/TimelogSpanFields";
+import { TIMELOG_TYPE_ID } from "@/lib/objectTypes";
 import { formatDisplayDatetime, toDateTimeLocal } from "@/lib/datetime";
 import {
   applySidebarItemToBlock,
@@ -132,6 +134,8 @@ export default function NoteDetail() {
   const [locationId, setLocationId] = useState<string | null>(null);
   const [noteTypeId, setNoteTypeId] = useState<string>("type_plain");
   const [customFields, setCustomFields] = useState<Record<string, any>>({});
+  // Timelog notes: start / end are the note's created_at / updated_at
+  const [timelogSpan, setTimelogSpan] = useState<TimelogSpan>({ start: "", end: "" });
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -241,6 +245,7 @@ export default function NoteDetail() {
         setLocationId(data.location_id || null);
         setNoteTypeId(data.note_type_id || "type_plain");
         setCustomFields(data.custom_fields || {});
+        setTimelogSpan({ start: toLocalInput(data.created_at), end: toLocalInput(data.updated_at) });
         setLocations(locsRes.data || []);
         setNoteTypes(typesRes.data || []);
 
@@ -333,6 +338,16 @@ export default function NoteDetail() {
 
       const fullContentToSave = embedCommentsIntoContent(content, existingComments);
 
+      const timelog: Record<string, string> = {};
+      if (noteTypeId === TIMELOG_TYPE_ID) {
+        const start = fromLocalInput(timelogSpan.start);
+        const end = fromLocalInput(timelogSpan.end);
+        if (!start || !end || end <= start) {
+          toast.error("Timelog için bitiş, başlangıçtan sonra olmalı");
+          return;
+        }
+        Object.assign(timelog, { created_at: start, updated_at: end, date: start });
+      }
       const { data } = await api.put<Note>(`/notes/${note.note_id}`, {
         title,
         content: fullContentToSave,
@@ -341,7 +356,9 @@ export default function NoteDetail() {
         location_id: locationId,
         note_type_id: noteTypeId !== "type_plain" ? noteTypeId : null,
         custom_fields: updatedFields,
+        ...timelog,
       });
+      setTimelogSpan({ start: toLocalInput(data.created_at), end: toLocalInput(data.updated_at) });
       setNote(data);
       setDateTime(toDateTimeLocal(data.date));
       setInlineDateVal(toDateTimeLocal(data.date));
@@ -823,6 +840,8 @@ export default function NoteDetail() {
               </div>
             </div>
 
+            {noteTypeId === TIMELOG_TYPE_ID && <TimelogSpanFields value={timelogSpan} onChange={setTimelogSpan} disabled={busy} />}
+
             {/* Custom fields form if note type has parameters */}
             {currentType && currentType.fields && currentType.fields.length > 0 && (
               <CustomFieldsForm
@@ -919,6 +938,7 @@ export default function NoteDetail() {
                     setSlug(note.slug || "");
                     setNoteTypeId(note.note_type_id || "type_plain");
                     setCustomFields(note.custom_fields || {});
+                    setTimelogSpan({ start: toLocalInput(note.created_at), end: toLocalInput(note.updated_at) });
                   }}
                 >
                   <X className="w-3.5 h-3.5 mr-1.5" /> İptal
@@ -1166,6 +1186,8 @@ export default function NoteDetail() {
                     />
                   </div>
                 )}
+
+                {note.note_type_id === TIMELOG_TYPE_ID && <TimelogSpanView start={note.created_at} end={note.updated_at} />}
 
                 {/* Custom fields view in read mode */}
                 {currentType && currentType.fields && currentType.fields.length > 0 && (

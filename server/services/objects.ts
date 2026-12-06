@@ -7,7 +7,7 @@ import { db, notes, noteTypes } from "../../src/db/index";
 import { CARD_TYPE_ID, PLAIN_TYPE_ID } from "../../src/lib/objectTypes";
 import {
   genId, extractTags, extractPeople, ensureTags, ensurePeople, syncReminders, saveNoteVersion,
-  normalizeDateToIso, generateSlugForNote,
+  normalizeDateToIso, generateSlugForNote, touchUpdatedAt,
 } from "./notesCore";
 import { resolveTargetSpace, AccessError, itemSpaceFor } from "./workspaces";
 import { syncWikilinkRelations } from "./relations";
@@ -159,7 +159,7 @@ export async function rewriteObjectContent(userId: string, idOrSlug: string, tra
   // Optimistic check: do not overwrite an edit made meanwhile
   const updated = await db
     .update(notes)
-    .set({ content, tags: tagsArr, people: peopleArr, updatedAt: new Date() })
+    .set({ content, tags: tagsArr, people: peopleArr, updatedAt: touchUpdatedAt() })
     .where(and(eq(notes.noteId, n.noteId), eq(notes.content, n.content)))
     .returning({ id: notes.noteId });
   if (updated.length === 0) throw new AccessError(409, "Not başka bir yerde değişti, lütfen yenileyin");

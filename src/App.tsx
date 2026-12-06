@@ -1,5 +1,5 @@
 import React from "react";
-import { BrowserRouter, Routes, Route, useLocation, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation, useParams, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { DrawerTabsProvider } from "@/contexts/DrawerTabsContext";
 import NoteDrawer from "@/components/NoteDrawer";
@@ -26,7 +26,6 @@ import InboxPage from "@/pages/InboxPage";
 import TodayPage from "@/pages/TodayPage";
 import SpacesPage from "@/pages/SpacesPage";
 import ReportsPage from "@/pages/ReportsPage";
-import TagCollectionPage from "@/pages/TagCollectionPage";
 import AskPage from "@/pages/AskPage";
 import MonthPage from "@/pages/journal/MonthPage";
 import FutureLogPage from "@/pages/journal/FutureLogPage";
@@ -40,6 +39,12 @@ import { WorkspaceProvider, useWorkspace } from "@/contexts/WorkspaceContext";
 
 /** Note editors keep their state when the active çalışma alanı changes; other pages reload. */
 const EDITOR_PATH = /^\/(new|note\/[^/]+|n\/[^/]+|notes\/[^/]+)$/;
+
+/** Old /collection/:name links open the tag collection inside Defter > Koleksiyonlar. */
+function CollectionTagRedirect() {
+  const { name = "" } = useParams();
+  return <Navigate to={`/journal/collections/tag/${encodeURIComponent(name)}`} replace />;
+}
 
 function AppRoutes() {
   const location = useLocation();
@@ -66,7 +71,7 @@ function AppRoutes() {
       <Route path="/journal/habits" element={<ProtectedRoute><HabitsPage /></ProtectedRoute>} />
       <Route path="/journal/habits/:month" element={<ProtectedRoute><HabitsPage /></ProtectedRoute>} />
       <Route path="/journal/collections" element={<ProtectedRoute><CollectionsPage /></ProtectedRoute>} />
-      <Route path="/journal/collections/:id" element={<ProtectedRoute><CollectionsPage /></ProtectedRoute>} />
+      <Route path="/journal/collections/tag/:tag" element={<ProtectedRoute><CollectionsPage /></ProtectedRoute>} />
       <Route path="/spaces" element={<ProtectedRoute><SpacesPage /></ProtectedRoute>} />
       <Route path="/spaces/:spaceId" element={<ProtectedRoute><SpacesPage /></ProtectedRoute>} />
       <Route path="/feed" element={<ProtectedRoute><Dashboard mode="day" /></ProtectedRoute>} />
@@ -90,7 +95,7 @@ function AppRoutes() {
       <Route path="/month/:date" element={<ProtectedRoute><Dashboard mode="month" /></ProtectedRoute>} />
       <Route path="/category/:id" element={<ProtectedRoute><Dashboard mode="category" /></ProtectedRoute>} />
       <Route path="/tag/:name" element={<ProtectedRoute><Dashboard mode="tag" /></ProtectedRoute>} />
-      <Route path="/collection/:name" element={<ProtectedRoute><TagCollectionPage /></ProtectedRoute>} />
+      <Route path="/collection/:name" element={<CollectionTagRedirect />} />
       <Route path="/person/:name" element={<ProtectedRoute><Dashboard mode="person" /></ProtectedRoute>} />
       <Route path="/location/:id" element={<ProtectedRoute><Dashboard mode="location" /></ProtectedRoute>} />
       <Route path="/note/:id" element={<ProtectedRoute><NoteDetail /></ProtectedRoute>} />

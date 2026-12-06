@@ -96,36 +96,19 @@ describe("Journal API", { skip: !BASE }, () => {
     assert.ok(!after.includes("eski görev bir") && !after.includes("eski görev iki") && !after.includes("eski görev üç"));
   });
 
-  test("collections: create, list entries, linked notes, isolation, index", async () => {
-    const c = await a("POST", "/journal/collections", { title: "Okunacak kitaplar", description: "2031 listesi" });
-    assert.equal(c.status, 200, JSON.stringify(c.body));
-    assert.equal((await a("POST", "/journal/collections", { title: " " })).status, 400);
-    await a("POST", "/journal/log", { note_id: c.body.note_id, text: "- Sapiens", section: "Liste" });
-    await a("POST", "/journal/log", { note_id: c.body.note_id, text: ". Dune'u bitir", section: "Liste" });
-    const book = (await a("POST", "/notes", { title: "Sapiens notlarım", content: "#kitap" })).body;
-    await a("POST", "/relations", { source_id: book.note_id, target_id: c.body.note_id, relation_type: "part_of" });
-
-    const detail = (await a("GET", `/journal/collections/${c.body.note_id}`)).body;
-    assert.match(detail.content, /^2031 listesi\n\n## Liste\n\n- Sapiens\n- \[ \] Dune'u bitir\n$/);
-    assert.deepEqual(detail.linked.map((l: any) => l.title), ["Sapiens notlarım"]);
-    const list = (await a("GET", "/journal/collections")).body;
-    const mine = list.find((x: any) => x.note_id === c.body.note_id);
-    assert.equal(mine.items, 2);
-    assert.equal(mine.open, 1);
-    assert.equal(mine.linked, 1);
-    assert.equal((await b("GET", `/journal/collections/${c.body.note_id}`)).status, 404);
-    assert.equal((await b("GET", "/journal/collections")).body.length, 0);
-    assert.equal((await a("GET", `/journal/collections/${book.note_id}`)).status, 404, "only collection objects");
-
+  test("journal index lists collection-type tags with their note counts", async () => {
+    await a("POST", "/notes", { title: "Sapiens notlarım", content: "#kitap" });
+    const tag = (await a("GET", "/tags")).body.find((t: any) => t.name === "kitap");
+    assert.equal((await a("PUT", `/tags/${tag.tag_id}`, { tag_type: "collection" })).status, 200);
     const idx = (await a("GET", "/journal/index")).body;
-    assert.ok(idx.months.some((m: any) => m.month === "2031-05" && m.monthly_id && m.days >= 1));
-    assert.ok(idx.collections.some((x: any) => x.title === "Okunacak kitaplar"));
+    assert.ok(idx.collections.some((x: any) => x.tag === "kitap" && x.count >= 1));
     assert.ok(idx.tags.some((t: any) => t.tag === "kitap"));
     assert.equal((await b("GET", "/journal/index")).body.collections.length, 0);
+    assert.equal((await a("GET", "/journal/collections")).status, 404, "list collections are gone");
   });
 });
 
-describe("Habits, mood and monthly review API", { skip: !BASE }, () => {
+describe("Habits and monthly review API", { skip: !BASE }, () => {
   let a: Awaited<ReturnType<typeof client>>;
   let b: Awaited<ReturnType<typeof client>>;
   let mock = false;
@@ -163,18 +146,6 @@ describe("Habits, mood and monthly review API", { skip: !BASE }, () => {
     assert.equal((await a("GET", "/journal/habits?month=2031-07&all=1")).body.habits[0].done_days.length, 2, "history kept");
     assert.equal((await a("DELETE", `/journal/habits/${h.body.habit_id}`)).status, 200);
     assert.equal((await a("GET", "/journal/habits?month=2031-07&all=1")).body.habits.length, 0);
-  });
-
-  test("mood and energy: 1–5, partial updates, clearing", async () => {
-    assert.equal((await a("PUT", "/journal/ratings/2031-07-10", { mood: 4 })).status, 200);
-    await a("PUT", "/journal/ratings/2031-07-10", { energy: 2 });
-    let r = (await a("GET", "/journal/habits?month=2031-07")).body.ratings;
-    assert.deepEqual(r, [{ day: "2031-07-10", mood: 4, energy: 2 }]);
-    await a("PUT", "/journal/ratings/2031-07-10", { mood: null });
-    r = (await a("GET", "/journal/habits?month=2031-07")).body.ratings;
-    assert.deepEqual(r, [{ day: "2031-07-10", mood: null, energy: 2 }]);
-    assert.equal((await a("PUT", "/journal/ratings/2031-07-10", { mood: 6 })).status, 400);
-    assert.equal((await b("GET", "/journal/habits?month=2031-07")).body.ratings.length, 0);
   });
 
   test("monthly review: counts from the month, cited narrative only with a model, locked notes left out", async () => {

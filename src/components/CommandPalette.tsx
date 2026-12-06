@@ -130,7 +130,7 @@ export default function CommandPalette() {
       { id: "g-month", label: "Aylık kayıt", hint: "G M", icon: Calendar, keywords: "defter bullet journal ay monthly", run: go("/journal/month") },
       { id: "g-bullets", label: "Kayıtlar (açık görevler, ! öncelikli…)", icon: Search, keywords: "defter bullet açık görev taşınan öncelikli etkinlik ara filtre", run: go("/journal/bullets") },
       { id: "g-future", label: "Gelecek kaydı", icon: CalendarRange, keywords: "defter future log gelecek planla", run: go("/journal/future") },
-      { id: "g-habits", label: "Alışkanlıklar", icon: CalendarRange, keywords: "defter alışkanlık habit tracker ruh hali mood enerji", run: go("/journal/habits") },
+      { id: "g-habits", label: "Alışkanlıklar", icon: CalendarRange, keywords: "defter alışkanlık habit tracker", run: go("/journal/habits") },
       { id: "g-collections", label: "Koleksiyonlar", icon: Layers, keywords: "defter liste collection", run: go("/journal/collections") },
       { id: "g-journal", label: "Dizin (defter)", icon: FileText, keywords: "defter index içindekiler", run: go("/journal") },
       { id: "g-spaces", label: "Çalışma Alanları", hint: "G S", icon: Layers, keywords: "çalışma alanları spaces bölüm ayar", run: go("/settings?tab=spaces") },

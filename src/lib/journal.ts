@@ -57,11 +57,6 @@ export function monthlyContent(): string {
   return `## Hedefler\n\n## Görevler\n\n## Notlar\n\n## Yansıma\n`;
 }
 
-export function collectionContent(description?: string): string {
-  const d = (description || "").trim();
-  return `${d ? `${d}\n\n` : ""}## Liste\n`;
-}
-
 /** The day before / after "YYYY-MM-DD" (UTC arithmetic, no time zone drift). */
 export function shiftDay(day: string, delta: number): string {
   const d = new Date(`${day}T12:00:00Z`);

@@ -1,5 +1,6 @@
 // Collection tags: a tag of type "collection" gathers the notes that carry it
-// into a list (/collection/:name). Archived notes are left out of the list.
+// into a list, shown in Defter > Koleksiyonlar (/journal/collections/tag/:name).
+// Archived notes are left out of the list.
 
 export interface CollectionNoteLike {
   note_id: string;
@@ -16,7 +17,7 @@ export type CollectionSort = "newest" | "oldest" | "title";
 /** Where a sidebar tag opens: the collection list for collection tags, the tag feed otherwise. */
 export function tagPath(tag: { name: string; tag_type?: string | null }): string {
   const name = encodeURIComponent(tag.name);
-  return tag.tag_type === "collection" ? `/collection/${name}` : `/tag/${name}`;
+  return tag.tag_type === "collection" ? `/journal/collections/tag/${name}` : `/tag/${name}`;
 }
 
 /**

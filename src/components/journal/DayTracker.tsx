@@ -8,7 +8,7 @@ import { habitApi, type HabitMonthData } from "@/lib/workspaceApi";
 const pad = (n: number) => String(n).padStart(2, "0");
 const localDay = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-/** Today's habits and mood/energy, ticked in place. */
+/** Today's habits, ticked in place. */
 export default function DayTracker({ date }: { date: string }) {
   const today = localDay();
   const [data, setData] = useState<HabitMonthData | null>(null);
@@ -22,19 +22,10 @@ export default function DayTracker({ date }: { date: string }) {
 
   if (!data) return <div className="text-sm text-muted-foreground">Yükleniyor…</div>;
   const future = date > today;
-  const rating = data.ratings.find((r) => r.day === date);
 
   async function toggle(id: string, done: boolean) {
     try {
       await habitApi.setDay(id, date, done);
-      load();
-    } catch (e) {
-      toast.error(formatApiError(e));
-    }
-  }
-  async function rate(field: "mood" | "energy", v: number) {
-    try {
-      await habitApi.rate(date, { [field]: rating?.[field] === v ? null : v });
       load();
     } catch (e) {
       toast.error(formatApiError(e));
@@ -72,28 +63,6 @@ export default function DayTracker({ date }: { date: string }) {
           })}
         </div>
       )}
-      {(["mood", "energy"] as const).map((field) => (
-        <div key={field} className="flex items-center gap-2 text-xs">
-          <span className="w-16 text-muted-foreground">{field === "mood" ? "Ruh hali" : "Enerji"}</span>
-          {[1, 2, 3, 4, 5].map((v) => {
-            const on = rating?.[field] === v;
-            return (
-              <button
-                key={v}
-                type="button"
-                disabled={future}
-                onClick={() => rate(field, v)}
-                className={`h-6 w-6 rounded-full border text-[11px] disabled:opacity-40 ${on ? "border-primary bg-primary text-primary-foreground font-bold" : "border-border hover:border-foreground/30"}`}
-                aria-label={`${field === "mood" ? "Ruh hali" : "Enerji"} ${v}`}
-                aria-pressed={on}
-                data-testid={`day-${field}-${v}`}
-              >
-                {v}
-              </button>
-            );
-          })}
-        </div>
-      ))}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { CARD_TYPE_ID } from "../../src/lib/objectTypes";
 import { linkTaskInMarkdown, taskText } from "../../src/lib/tasks";
 import { createObject, rewriteObjectContent } from "./objects";
 import { AccessError } from "./workspaces";
+import { touchUpdatedAt } from "./notesCore";
 import { cardTitleFromTask, queryBullets, type BulletFilter } from "./bulletQuery";
 
 /** Bullets in all of the user's readable notes (archived and locked notes are left out). */
@@ -66,7 +67,7 @@ export async function taskToCard(userId: string, noteId: string, index: number, 
     );
     return { card_id: card.noteId, card_slug: card.slug, card_title: title, note_id: r.note_id, content: r.content };
   } catch (e) {
-    await db.update(notes).set({ archived: true, updatedAt: new Date() }).where(eq(notes.noteId, card.noteId)).catch(() => undefined);
+    await db.update(notes).set({ archived: true, updatedAt: touchUpdatedAt() }).where(eq(notes.noteId, card.noteId)).catch(() => undefined);
     throw e;
   }
 }

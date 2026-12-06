@@ -25,7 +25,7 @@ function toNoteText(review: string, citations: ReviewData["citations"]) {
 }
 
 /**
- * Monthly review: counts from the month's pages, habits and mood, and — with
+ * Monthly review: counts from the month's pages and habits, and — with
  * a model — a short cited narrative that can be saved into the month page.
  */
 export default function MonthReview({ month, onSaved }: { month: string; onSaved?: () => void }) {
@@ -85,8 +85,6 @@ export default function MonthReview({ month, onSaved }: { month: string; onSaved
         {stat("Yapılan görev", `${f.tasks.done} / ${f.tasks.done + f.tasks.open}`)}
         {stat("Taşınan · planlanan", `${f.tasks.migrated} · ${f.tasks.scheduled}`)}
         {stat("Etkinlik", f.events)}
-        {f.mood_avg != null && stat("Ruh hali ort.", `${f.mood_avg}/5`)}
-        {f.energy_avg != null && stat("Enerji ort.", `${f.energy_avg}/5`)}
         {f.tasks.cancelled > 0 && stat("İptal", f.tasks.cancelled)}
       </div>
       {f.postponed.length > 0 && (

@@ -3,12 +3,12 @@
 // read here parses markdown bullets, every write goes through
 // rewriteObjectContent / createObject like any other edit.
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db, notes, objectRelations } from "../../src/db/index";
-import { COLLECTION_TYPE_ID, DAILY_TYPE_ID, MONTHLY_TYPE_ID } from "../../src/lib/objectTypes";
+import { db, notes, tags as tagsTable } from "../../src/db/index";
+import { DAILY_TYPE_ID, MONTHLY_TYPE_ID } from "../../src/lib/objectTypes";
 import {
   closeTaskInMarkdown, countTasks, ensureSection, formatLogEntry, insertLogLine, listBullets, parseLogEntry, removeLastLine, type BulletKind,
 } from "../../src/lib/tasks";
-import { addMonths, collectionContent, dailyTitle, monthDays, monthLabel, monthOf, monthlyContent, monthlyTitle } from "../../src/lib/journal";
+import { addMonths, dailyTitle, monthDays, monthLabel, monthOf, monthlyContent, monthlyTitle } from "../../src/lib/journal";
 import { createObject, rewriteObjectContent } from "./objects";
 import { ensureDailyNote } from "./today";
 import { AccessError } from "./workspaces";
@@ -245,83 +245,11 @@ export async function logToPage(userId: string, noteId: string, input: { text: s
   return { note_id: r.note_id, line, content: r.content };
 }
 
-// -------------------------------------------------------------- collections
-
-export async function listCollections(userId: string) {
-  const rows = (await db
-    .select({ ...pageCols, updatedAt: notes.updatedAt })
-    .from(notes)
-    .where(and(eq(notes.userId, userId), eq(notes.noteTypeId, COLLECTION_TYPE_ID), eq(notes.archived, false)))) as Array<Page & { updatedAt: Date }>;
-  const ids = rows.map((r) => r.noteId);
-  const rel = ids.length
-    ? await db
-        .select({ target: objectRelations.targetId, n: sql<number>`count(*)::int` })
-        .from(objectRelations)
-        .where(and(eq(objectRelations.userId, userId), inArray(objectRelations.targetId, ids), eq(objectRelations.relationType, "part_of"), eq(objectRelations.status, "active")))
-        .groupBy(objectRelations.targetId)
-    : [];
-  const relCount = new Map(rel.map((r: any) => [r.target, Number(r.n)]));
-  return rows
-    .map((r) => {
-      const content = readable(r);
-      const tasks = countTasks(content);
-      return {
-        note_id: r.noteId,
-        slug: r.slug,
-        title: r.title,
-        items: listBullets(content).length,
-        open: tasks.total - tasks.done,
-        done: tasks.done,
-        linked: relCount.get(r.noteId) || 0,
-        locked: Boolean(r.isEncrypted),
-        updated_at: r.updatedAt.toISOString(),
-      };
-    })
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-}
-
-export async function createCollection(userId: string, input: { title: string; description?: string }) {
-  const title = input.title.trim();
-  if (!title) throw new AccessError(400, "Koleksiyon adı gerekli");
-  const obj = await createObject(userId, {
-    title,
-    content: collectionContent(input.description),
-    note_type_id: COLLECTION_TYPE_ID,
-    source: { kind: "journal", page: "collection" },
-    version_summary: "Koleksiyon oluşturuldu (v1)",
-  });
-  return { note_id: obj.noteId, slug: obj.slug, title };
-}
-
-/** A collection and the notes linked to it with "part_of". */
-export async function collectionDetail(userId: string, id: string) {
-  const r = (await db
-    .select({ ...pageCols, archived: notes.archived })
-    .from(notes)
-    .where(and(eq(notes.userId, userId), eq(notes.noteId, id), eq(notes.noteTypeId, COLLECTION_TYPE_ID)))
-    .limit(1))[0] as (Page & { archived: boolean | null }) | undefined;
-  if (!r) throw new AccessError(404, "Koleksiyon bulunamadı");
-  const linked = await db
-    .select({ noteId: notes.noteId, slug: notes.slug, title: notes.title, noteTypeId: notes.noteTypeId })
-    .from(objectRelations)
-    .innerJoin(notes, eq(notes.noteId, objectRelations.sourceId))
-    .where(and(eq(objectRelations.userId, userId), eq(objectRelations.targetId, id), eq(objectRelations.relationType, "part_of"), eq(objectRelations.status, "active"), eq(notes.archived, false)));
-  return {
-    note_id: r.noteId,
-    slug: r.slug,
-    title: r.title,
-    content: readable(r),
-    locked: Boolean(r.isEncrypted),
-    archived: Boolean(r.archived),
-    linked: linked.map((l: any) => ({ note_id: l.noteId, slug: l.slug, title: l.title || "Adsız", note_type_id: l.noteTypeId || "type_plain" })),
-  };
-}
-
 // -------------------------------------------------------------------- index
 
 /**
  * The journal index, built from what exists: months that have a monthly log
- * or daily notes, collections, and the most used tags.
+ * or daily notes, collection tags, and the most used tags.
  */
 export async function journalIndex(userId: string) {
   const dailies = await db
@@ -356,9 +284,20 @@ export async function journalIndex(userId: string) {
     .where(and(eq(notes.userId, userId), eq(notes.archived, false)));
   const tagCount = new Map<string, number>();
   for (const r of tagRows as any[]) for (const t of r.tags || []) tagCount.set(t, (tagCount.get(t) || 0) + 1);
+  const collectionTags = await db
+    .select({ name: tagsTable.name })
+    .from(tagsTable)
+    .where(and(eq(tagsTable.userId, userId), eq(tagsTable.tagType, "collection")));
+  const countOf = (name: string) => {
+    let n = 0;
+    for (const [t, c] of tagCount) if (t.toLowerCase() === name.toLowerCase()) n += c;
+    return n;
+  };
   return {
     months: [...months.values()].filter((m) => m.days > 0 || m.monthly_id).sort((a, b) => b.month.localeCompare(a.month)),
-    collections: await listCollections(userId),
+    collections: collectionTags
+      .map((t: any) => ({ tag: t.name, count: countOf(t.name) }))
+      .sort((a: any, b: any) => a.tag.localeCompare(b.tag, "tr")),
     tags: [...tagCount.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 40).map(([tag, count]) => ({ tag, count })),
   };
 }
@@ -367,7 +306,7 @@ export async function journalIndex(userId: string) {
 
 /**
  * AI monthly review (Phase 2.5e). The counts are computed from the month's
- * daily notes, monthly log, habits and mood; the model only writes the
+ * daily notes, monthly log and habits; the model only writes the
  * narrative from numbered sources, and its [n] citations are validated.
  * Without a model the counts are returned on their own. Locked notes are
  * never read or sent.
@@ -385,7 +324,7 @@ export async function monthlyReview(userId: string, month: string, today: string
   const hm = await habitMonth(userId, month, today);
   const elapsed = month < today.slice(0, 7) ? hm.days.length : month === today.slice(0, 7) ? Number(today.slice(8, 10)) : 0;
   const habitStats = hm.habits.map((h) => ({ name: h.name, done: h.month_count, days: elapsed }));
-  const facts = reviewFacts(reviewPages, habitStats, hm.ratings);
+  const facts = reviewFacts(reviewPages, habitStats);
   const sources = reviewSources(reviewPages);
   const base = {
     month,

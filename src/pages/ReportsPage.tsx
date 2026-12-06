@@ -26,6 +26,7 @@ import {
   seriesOrder,
   seriesTotals,
   tagUsage,
+  withLocalDays,
   type ChartRow,
   type Granularity,
   type GroupBy,
@@ -120,7 +121,8 @@ export default function ReportsPage() {
     };
   }, [from, to, scopeSpaceId, rangeValid]);
 
-  const allEntries = data?.entries || [];
+  // Days are the local day of each entry's start (the server sends UTC times)
+  const allEntries = useMemo(() => withLocalDays(data?.entries || [], from, to), [data, from, to]);
   const entries = useMemo(() => filterByTags(allEntries, selectedTags), [allEntries, selectedTags]);
 
   // Series identity is fixed by the date range, so a tag filter never repaints the survivors
@@ -355,8 +357,8 @@ export default function ReportsPage() {
                 <Timer className="mx-auto h-8 w-8 text-muted-foreground" />
                 <h3 className="mt-3 font-semibold">Henüz Timelog notun yok</h3>
                 <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-                  Yeni bir not oluştururken tipini <b>Timelog</b> seç ve <b>Süre (dk)</b> alanına harcadığın süreyi yaz. Notun tarihi, etiketleri ve
-                  alanları rapora göre gruplanır.
+                  Yeni bir not oluştururken tipini yerleşik <b>Timelog</b> seç; <b>Başlangıç</b> ve <b>Bitiş</b> zamanlarını gir. Süre aradaki farktır;
+                  etiketleri ve alanlarıyla gruplanır. Kendi oluşturduğun “Timelog” adlı tipler sayılmaz.
                 </p>
                 <Link to="/new" className="mt-3 inline-block text-sm text-primary hover:underline">
                   Yeni not

@@ -10,6 +10,8 @@ import PeriodPicker from "@/components/PeriodPicker";
 import { normalizePeriod, type NotePeriod } from "@/lib/period";
 import { rememberRecentAreas } from "@/lib/areas";
 import { CustomFieldsForm } from "@/components/CustomFieldsRenderer";
+import { TimelogSpanFields, fromLocalInput, toLocalInput, type TimelogSpan } from "@/components/TimelogSpanFields";
+import { TIMELOG_TYPE_ID } from "@/lib/objectTypes";
 import EncryptNoteDialog from "@/components/EncryptNoteDialog";
 import { toDateTimeLocal } from "@/lib/datetime";
 import { hasBlokContent, type SidebarDropItem } from "@/lib/blokContent";
@@ -53,7 +55,10 @@ export default function NewNotePage() {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [noteTypes, setNoteTypes] = useState<NoteType[]>([]);
   const [noteTypeId, setNoteTypeId] = useState<string>("type_plain");
+  const isTimelog = noteTypeId === TIMELOG_TYPE_ID;
   const [customFields, setCustomFields] = useState<Record<string, any>>({});
+  // Timelog notes: start / end become the note's created_at / updated_at
+  const [timelogSpan, setTimelogSpan] = useState<TimelogSpan>(() => ({ start: toLocalInput(new Date()), end: toLocalInput(new Date()) }));
   const [picker, setPicker] = useState(false);
   const [areaIds, setAreaIds] = useState<string[]>([]);
   const [period, setPeriod] = useState<NotePeriod>(() => normalizePeriod(searchParams.get("period")));
@@ -135,6 +140,19 @@ export default function NewNotePage() {
         drive_files: driveFiles,
         ...(activeSpaceId ? { space_id: activeSpaceId } : {}),
       };
+      if (isTimelog) {
+        const start = fromLocalInput(timelogSpan.start);
+        const end = fromLocalInput(timelogSpan.end);
+        if (!start || !end || end <= start) {
+          toast.error("Timelog için bitiş, başlangıçtan sonra olmalı");
+          setSaving(false);
+          return;
+        }
+        payload.created_at = start;
+        payload.updated_at = end;
+        payload.date = start;
+        payload.period = "day";
+      }
       rememberRecentAreas(areaIds);
 
       if (savedNoteId) {
@@ -382,6 +400,8 @@ export default function NewNotePage() {
               <AreaField value={areaIds} onChange={setAreaIds} />
               <DriveFilesField value={driveFiles} onChange={setDriveFiles} />
             </div>
+
+            {isTimelog && <TimelogSpanFields value={timelogSpan} onChange={setTimelogSpan} disabled={saving} />}
 
             {/* Custom Fields if Note Type has fields */}
             {currentType && currentType.fields && currentType.fields.length > 0 && (

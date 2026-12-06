@@ -367,31 +367,10 @@ export interface MigrationTask {
   signifier: string | null;
 }
 
-export interface CollectionSummary {
-  note_id: string;
-  slug: string | null;
-  title: string;
-  items: number;
-  open: number;
-  done: number;
-  linked: number;
-  locked: boolean;
-  updated_at: string;
-}
-
-export interface CollectionDetail {
-  note_id: string;
-  slug: string | null;
-  title: string;
-  content: string;
-  locked: boolean;
-  archived: boolean;
-  linked: Array<{ note_id: string; slug: string | null; title: string; note_type_id: string }>;
-}
-
 export interface JournalIndexData {
   months: Array<{ month: string; monthly_id: string | null; monthly_slug: string | null; days: number; open: number; entries: number }>;
-  collections: CollectionSummary[];
+  /** Collection-type tags with their non-archived note counts. */
+  collections: Array<{ tag: string; count: number }>;
   tags: Array<{ tag: string; count: number }>;
 }
 
@@ -407,10 +386,6 @@ export const journalApi = {
     api.post("/journal/migrate", body).then((r) => r.data as { action: string; target_id?: string; target_title?: string }),
   log: (body: { note_id: string; text: string; kind?: EntryKind; section?: string }) =>
     api.post("/journal/log", body).then((r) => r.data as { note_id: string; line: string; content: string }),
-  collections: () => api.get("/journal/collections").then((r) => r.data as CollectionSummary[]),
-  createCollection: (body: { title: string; description?: string }) =>
-    api.post("/journal/collections", body).then((r) => r.data as { note_id: string; slug: string; title: string }),
-  collection: (id: string) => api.get(`/journal/collections/${encodeURIComponent(id)}`).then((r) => r.data as CollectionDetail),
   index: () => api.get("/journal/index").then((r) => r.data as JournalIndexData),
   bullets: (f: BulletSearch) => api.get("/journal/bullets", { params: f }).then((r) => r.data as { items: BulletHit[]; truncated: boolean }),
   toCard: (note_id: string, index: number, content?: string) =>
@@ -462,7 +437,6 @@ export interface HabitMonthData {
   month: string;
   days: string[];
   habits: HabitRow[];
-  ratings: Array<{ day: string; mood: number | null; energy: number | null }>;
 }
 
 export interface ReviewData {
@@ -480,8 +454,6 @@ export interface ReviewData {
     postponed: Array<{ text: string; times: number }>;
     top_tags: Array<{ tag: string; count: number }>;
     habits: Array<{ name: string; done: number; days: number }>;
-    mood_avg: number | null;
-    energy_avg: number | null;
   };
   sources: Array<{ n: number; note_id: string; title: string; date: string }>;
   citations: Array<{ n: number; note_id: string; title: string; date: string }>;
@@ -509,6 +481,5 @@ export const habitApi = {
   remove: (id: string) => api.delete(`/journal/habits/${id}`).then((r) => r.data),
   setDay: (id: string, day: string, done: boolean, value?: number | null) =>
     api.put(`/journal/habits/${id}/days/${day}`, { done, ...(value !== undefined ? { value } : {}) }).then((r) => r.data),
-  rate: (day: string, body: { mood?: number | null; energy?: number | null }) => api.put(`/journal/ratings/${day}`, body).then((r) => r.data),
   review: (month: string, today: string) => api.post("/journal/review", { month, today }).then((r) => r.data as ReviewData),
 };

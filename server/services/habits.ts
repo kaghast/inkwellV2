@@ -1,8 +1,9 @@
-// Tag-backed habit tracker & daily mood/energy.
+// Tag-backed habit tracker. (The day_ratings table with the former daily
+// mood/energy scores is kept in the database but no longer read or written.)
 // Habits live directly on the existing `tags` table (`tag_type = 'habit'`) — no separate table.
 // Daily habit completion / numeric progress is aggregated from notes containing `#<tag>(<value>)`.
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
-import { db, tags, notes, habitLogs, dayRatings } from "../../src/db/index";
+import { db, tags, notes, habitLogs } from "../../src/db/index";
 import { habitStreaks, monthDays } from "../../src/lib/journal";
 import {
   appendPlainTextBlockToBlokContent,
@@ -19,7 +20,7 @@ import {
   parseTagOccurrences,
   type TagCustomField,
 } from "../../src/lib/tagValues";
-import { extractTags, genId, generateSlugForNote } from "./notesCore";
+import { extractTags, genId, generateSlugForNote, touchUpdatedAt } from "./notesCore";
 import { AccessError, resolveTargetSpace } from "./workspaces";
 
 const COLORS = ["#0d9488", "#d97706", "#7c3aed", "#db2777", "#2563eb", "#16a34a", "#dc2626", "#0891b2"];
@@ -40,7 +41,7 @@ async function ownedHabitTag(userId: string, habitId: string) {
   return r;
 }
 
-/** Habits (typed tags) with done days & numeric values aggregated from notes, streaks, and mood/energy. */
+/** Habits (typed tags) with done days & numeric values aggregated from notes, and streaks. */
 export async function habitMonth(userId: string, month: string, today: string, includeArchived = false) {
   const list = await db
     .select()
@@ -141,11 +142,6 @@ export async function habitMonth(userId: string, month: string, today: string, i
   }
 
   const days = monthDays(month);
-  const ratings = await db
-    .select()
-    .from(dayRatings)
-    .where(and(eq(dayRatings.userId, userId), gte(dayRatings.day, days[0]), lte(dayRatings.day, days[days.length - 1])));
-
   return {
     month,
     days,
@@ -191,7 +187,6 @@ export async function habitMonth(userId: string, month: string, today: string, i
         ...habitStreaks(allDoneDays, today),
       };
     }),
-    ratings: (ratings as any[]).map((r) => ({ day: r.day, mood: r.mood, energy: r.energy })),
   };
 }
 
@@ -377,7 +372,7 @@ export async function setHabitDay(
         const nextTags = extractTags(next);
         await db
           .update(notes)
-          .set({ content: next, tags: nextTags, updatedAt: new Date() })
+          .set({ content: next, tags: nextTags, updatedAt: touchUpdatedAt() })
           .where(and(eq(notes.noteId, n.noteId), eq(notes.userId, userId)));
       }
     }
@@ -394,7 +389,7 @@ export async function setHabitDay(
       const nextTags = Array.from(new Set([...extractTags(next), habit.name]));
       await db
         .update(notes)
-        .set({ content: next, tags: nextTags, updatedAt: new Date() })
+        .set({ content: next, tags: nextTags, updatedAt: touchUpdatedAt() })
         .where(and(eq(notes.noteId, n.noteId), eq(notes.userId, userId)));
       return { habit_id: habitId, day, done: true, value: canonicalValue };
     }
@@ -407,7 +402,7 @@ export async function setHabitDay(
     const nextTags = Array.from(new Set([...extractTags(nextContent), habit.name]));
     await db
       .update(notes)
-      .set({ content: nextContent, tags: nextTags, updatedAt: new Date() })
+      .set({ content: nextContent, tags: nextTags, updatedAt: touchUpdatedAt() })
       .where(and(eq(notes.noteId, targetNote.noteId), eq(notes.userId, userId)));
     return { habit_id: habitId, day, done: true, value: canonicalValue };
   }
@@ -438,19 +433,3 @@ export async function setHabitDay(
   return { habit_id: habitId, day, done: true, value: canonicalValue };
 }
 
-/** Mood/energy for a day; null clears a value. */
-export async function setDayRating(userId: string, day: string, input: { mood?: number | null; energy?: number | null }) {
-  const cur = (await db.select().from(dayRatings).where(and(eq(dayRatings.userId, userId), eq(dayRatings.day, day))).limit(1))[0] as any;
-  const mood = input.mood !== undefined ? input.mood : cur?.mood ?? null;
-  const energy = input.energy !== undefined ? input.energy : cur?.energy ?? null;
-  if (cur) await db.update(dayRatings).set({ mood, energy, updatedAt: new Date() }).where(and(eq(dayRatings.userId, userId), eq(dayRatings.day, day)));
-  else await db.insert(dayRatings).values({ userId, day, mood, energy });
-  return { day, mood, energy };
-}
-
-export async function dayRatingsBetween(userId: string, from: string, to: string) {
-  return (await db
-    .select()
-    .from(dayRatings)
-    .where(and(eq(dayRatings.userId, userId), gte(dayRatings.day, from), lte(dayRatings.day, to)))) as Array<{ day: string; mood: number | null; energy: number | null }>;
-}

@@ -2,9 +2,10 @@
 // new service modules (capture, templates, today). Moved verbatim from
 // server.ts; behaviour is unchanged.
 import crypto from "crypto";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 import type { DriveFileRef } from "../../src/db/schema";
-import { db, tags, people, reminders, noteVersions } from "../../src/db/index";
+import { db, tags, people, reminders, noteVersions, notes } from "../../src/db/index";
+import { TIMELOG_TYPE_ID } from "../../src/lib/objectTypes";
 import { periodStart, type NotePeriod } from "../../src/lib/period";
 import { blokToPlainText, isBlokContent, parseBlokContent } from "../../src/lib/blokContent";
 import { TAG_WITH_VALUE_RE, extractTagNamesFromText } from "../../src/lib/tagValues";
@@ -299,3 +300,12 @@ export function generateSlugForNote(title: string, date: string, noteId: string,
   return `not-${day}-${shortId}`;
 }
 
+
+/**
+ * updated_at value for an automatic note write (pin, archive, task tick, tag rename…).
+ * Timelog notes keep theirs: their created_at/updated_at are the start and end of the
+ * logged time, set by hand, and the report's duration is the gap between them.
+ */
+export function touchUpdatedAt() {
+  return sql`CASE WHEN ${notes.noteTypeId} = ${TIMELOG_TYPE_ID} THEN ${notes.updatedAt} ELSE ${new Date().toISOString()}::timestamp END`;
+}

@@ -26,8 +26,6 @@ export interface ReviewFacts {
   postponed: Array<{ text: string; times: number }>;
   top_tags: Array<{ tag: string; count: number }>;
   habits: HabitStat[];
-  mood_avg: number | null;
-  energy_avg: number | null;
 }
 
 /** Task text without the migration link and tags/case differences, to recognise the same task across days. */
@@ -43,7 +41,7 @@ function cleanText(text: string): string {
   return text.replace(/\s*→\s*\[\[[^\]]*\]\]\s*$/u, "").trim();
 }
 
-export function reviewFacts(pages: ReviewPage[], habits: HabitStat[] = [], ratings: Array<{ mood: number | null; energy: number | null }> = []): ReviewFacts {
+export function reviewFacts(pages: ReviewPage[], habits: HabitStat[] = []): ReviewFacts {
   const tasks = { done: 0, open: 0, migrated: 0, scheduled: 0, cancelled: 0 };
   let events = 0;
   let entries = 0;
@@ -68,10 +66,6 @@ export function reviewFacts(pages: ReviewPage[], habits: HabitStat[] = [], ratin
       for (const m of b.text.matchAll(/(?<!\S)#([\p{L}\p{N}_-]+)/gu)) tags.set(m[1].toLocaleLowerCase("tr-TR"), (tags.get(m[1].toLocaleLowerCase("tr-TR")) || 0) + 1);
     }
   }
-  const avg = (xs: Array<number | null>) => {
-    const v = xs.filter((x): x is number => typeof x === "number");
-    return v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10) / 10 : null;
-  };
   return {
     days_logged: days,
     entries,
@@ -80,8 +74,6 @@ export function reviewFacts(pages: ReviewPage[], habits: HabitStat[] = [], ratin
     postponed: [...moved.values()].filter((m) => m.times >= 2).sort((a, b) => b.times - a.times).slice(0, 10),
     top_tags: [...tags.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8).map(([tag, count]) => ({ tag, count })),
     habits,
-    mood_avg: avg(ratings.map((r) => r.mood)),
-    energy_avg: avg(ratings.map((r) => r.energy)),
   };
 }
 
@@ -117,8 +109,6 @@ export function buildReviewPrompt(monthLabel: string, facts: ReviewFacts, source
     `Görevler — yapıldı: ${f.tasks.done}, açık: ${f.tasks.open}, taşındı: ${f.tasks.migrated}, ileriye planlandı: ${f.tasks.scheduled}, iptal: ${f.tasks.cancelled}`,
     f.postponed.length ? `En az iki kez ertelenenler: ${f.postponed.map((p) => `"${p.text}" (${p.times} kez)`).join(", ")}` : "En az iki kez ertelenen görev yok.",
     f.habits.length ? `Alışkanlıklar: ${f.habits.map((h) => `${h.name} ${h.done}/${h.days} gün`).join(", ")}` : "",
-    f.mood_avg != null ? `Ortalama ruh hali: ${f.mood_avg}/5` : "",
-    f.energy_avg != null ? `Ortalama enerji: ${f.energy_avg}/5` : "",
   ].filter(Boolean);
   return [
     `Ay: ${monthLabel}`,

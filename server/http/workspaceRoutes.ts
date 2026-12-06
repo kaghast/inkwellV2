@@ -18,10 +18,10 @@ import { search } from "../services/search";
 import { today, ensureDailyNote, logToDay } from "../services/today";
 import {
   monthView, ensureMonthlyNote, futureLog, migrationCandidates, migrateTask, logToPage,
-  listCollections, createCollection, collectionDetail, journalIndex, monthlyReview,
+  journalIndex, monthlyReview,
 } from "../services/journal";
 import { searchBullets, taskToCard } from "../services/journalTools";
-import { habitMonth, createHabit, updateHabit, deleteHabit, setHabitDay, setDayRating } from "../services/habits";
+import { habitMonth, createHabit, updateHabit, deleteHabit, setHabitDay } from "../services/habits";
 import { MONTH_RE } from "../../src/lib/journal";
 import { applyTemplate } from "../services/templates";
 import { listTemplates, createTemplate, updateTemplate, deleteTemplate } from "../services/userTemplates";
@@ -295,18 +295,9 @@ export function createWorkspaceRouter(auth: RequestHandler) {
       return logToPage(uid(req), b.note_id as string, { text: b.text as string, kind: b.kind, section: b.section });
     })
   );
-  r.get("/journal/collections", handle(async (req) => listCollections(uid(req))));
-  r.post(
-    "/journal/collections",
-    handle(async (req) => {
-      const b = parse(z.object({ title: z.string().min(1).max(200), description: z.string().max(2000).optional() }), req.body);
-      return createCollection(uid(req), { title: b.title as string, description: b.description });
-    })
-  );
-  r.get("/journal/collections/:id", handle(async (req) => collectionDetail(uid(req), req.params.id)));
   r.get("/journal/index", handle(async (req) => journalIndex(uid(req))));
 
-  // Habits and mood (2.5d). `today` is the client's local day, for streaks.
+  // Habits (2.5d). `today` is the client's local day, for streaks.
   r.get(
     "/journal/habits",
     handle(async (req) => {
@@ -364,15 +355,6 @@ export function createWorkspaceRouter(auth: RequestHandler) {
         req.body
       );
       return setHabitDay(uid(req), req.params.id, day, b.done as boolean, b.value as number | null | undefined);
-    })
-  );
-  r.put(
-    "/journal/ratings/:day",
-    handle(async (req) => {
-      const day = parse(isoDay, req.params.day) as string;
-      const scale = z.number().int().min(1).max(5).nullable().optional();
-      const b = parse(z.object({ mood: scale, energy: scale }), req.body);
-      return setDayRating(uid(req), day, { mood: b.mood, energy: b.energy });
     })
   );
 

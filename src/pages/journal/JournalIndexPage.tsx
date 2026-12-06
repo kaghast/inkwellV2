@@ -6,6 +6,7 @@ import PageShell, { Empty, Section } from "@/components/PageShell";
 import { formatApiError } from "@/lib/api";
 import { monthLabel } from "@/lib/journal";
 import { journalApi, type JournalIndexData } from "@/lib/workspaceApi";
+import { tagPath } from "@/lib/tagCollections";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -26,8 +27,8 @@ export default function JournalIndexPage() {
     { to: `/journal/month/${current}`, label: monthLabel(current), hint: "Aylık kayıt", icon: CalendarDays },
     { to: "/journal/future", label: "Gelecek kaydı", hint: "Önümüzdeki 12 ay", icon: Telescope },
     { to: "/journal/bullets", label: "Kayıtlar", hint: "Açık görevler, işaretliler", icon: ListChecks },
-    { to: "/journal/habits", label: "Alışkanlıklar", hint: "Takip ve ruh hali", icon: Flame },
-    { to: "/journal/collections", label: "Koleksiyonlar", hint: "Konu listeleri", icon: Library },
+    { to: "/journal/habits", label: "Alışkanlıklar", hint: "Etiketlerle günlük takip", icon: Flame },
+    { to: "/journal/collections", label: "Koleksiyonlar", hint: "Koleksiyon etiketleri", icon: Library },
   ];
 
   return (
@@ -74,15 +75,15 @@ export default function JournalIndexPage() {
             <div className="space-y-4">
               <Section title="Koleksiyonlar">
                 {data.collections.length === 0 ? (
-                  <Empty>Koleksiyon yok.</Empty>
+                  <Empty>Koleksiyon türünde etiket yok.</Empty>
                 ) : (
                   <ul className="divide-y divide-border/60" data-testid="index-collections">
                     {data.collections.map((c) => (
-                      <li key={c.note_id}>
-                        <Link to={`/journal/collections/${c.note_id}`} className="flex items-center gap-2.5 rounded-md px-1 py-2 hover:bg-muted/50">
+                      <li key={c.tag}>
+                        <Link to={tagPath({ name: c.tag, tag_type: "collection" })} className="flex items-center gap-2.5 rounded-md px-1 py-2 hover:bg-muted/50">
                           <Library className="w-4 h-4 text-teal-600" />
-                          <span className="flex-1 truncate text-sm">{c.title}</span>
-                          <span className="text-[11px] text-muted-foreground">{c.items} öğe</span>
+                          <span className="flex-1 truncate text-sm">#{c.tag}</span>
+                          <span className="text-[11px] text-muted-foreground">{c.count} not</span>
                         </Link>
                       </li>
                     ))}

@@ -25,12 +25,12 @@ import { setTaskStateInMarkdown, countTasks, TASK_STATES, type TaskState } from 
 import {
   genId, TAG_RE, MENTION_RE, extractTags, extractPeople, extractReminders, ensureTags, ensurePeople,
   syncReminders, saveNoteVersion, todayIso, nowDatetimeIso, normalizeDateToIso, dateForPeriod,
-  sanitizeDriveFiles, extractNoteDates, slugify, generateSlugForNote,
+  sanitizeDriveFiles, extractNoteDates, slugify, generateSlugForNote, touchUpdatedAt,
 } from "./server/services/notesCore";
 import { runMigrations, runOnce } from "./src/db/migrations";
 import { initPgvector } from "./server/services/vectorStore";
 import { createWorkspaceRouter } from "./server/http/workspaceRoutes";
-import { migrateTimelogTagsToNotes, timelogReport } from "./server/services/reports";
+import { migrateTimelogDurationsToDates, migrateTimelogTagsToNotes, retireCollectionNoteType, timelogReport } from "./server/services/reports";
 import { createSaasRouter } from "./server/http/saasRoutes";
 import { checkQuota } from "./server/services/billing";
 import { objectRole, visibleObjectsSql } from "./server/services/teams";
@@ -44,7 +44,7 @@ import { backfillWikilinkRelations, syncWikilinkRelations } from "./server/servi
 import { configureCapture, recoverCaptures } from "./server/services/capture";
 import { recordEvent } from "./server/services/analytics";
 import { scheduleEmbedding } from "./server/services/embeddings";
-import { SYSTEM_OBJECT_TYPES, isSystemTypeId } from "./src/lib/objectTypes";
+import { SYSTEM_OBJECT_TYPES, TIMELOG_TYPE_ID, isReservedTypeName, isSystemTypeId } from "./src/lib/objectTypes";
 import { rateLimit } from "./server/lib/http";
 import {
   googleClientConfig,
@@ -726,7 +726,7 @@ api.post("/backup/import", authMiddleware, async (req: AuthRequest, res: Respons
           noteTypeId: effectiveNoteTypeId,
           customFields: n.custom_fields || existing[0].customFields || {},
           ...(Array.isArray(n.area_ids) ? { areaIds: await sanitizeAreaIds(userId, n.area_ids) } : {}),
-          updatedAt: new Date(),
+          updatedAt: touchUpdatedAt(),
         }).where(eq(notes.noteId, nId));
         importedNotesCount++;
       }
@@ -1934,6 +1934,9 @@ api.post("/note-types", authMiddleware, async (req: AuthRequest, res: Response) 
   if (!name || !name.trim()) {
     return res.status(400).json({ detail: "Not tipi adı zorunludur" });
   }
+  if (isReservedTypeName(name)) {
+    return res.status(400).json({ detail: "“Timelog” yerleşik bir tip; kendi tipine bu adı veremezsin." });
+  }
 
   const typeId = genId("nt");
   try {
@@ -2006,6 +2009,7 @@ api.put("/note-types/:type_id", authMiddleware, async (req: AuthRequest, res: Re
     const updateObj: any = { updatedAt: new Date() };
     if (name !== undefined) {
       if (!name.trim()) return res.status(400).json({ detail: "Not tipi adı boş olamaz" });
+      if (isReservedTypeName(name)) return res.status(400).json({ detail: "“Timelog” yerleşik bir tip; kendi tipine bu adı veremezsin." });
       updateObj.name = name.trim();
     }
     if (description !== undefined) updateObj.description = description;
@@ -2734,7 +2738,7 @@ api.post("/notes/:note_id/link-titles", authMiddleware, async (req: AuthRequest,
 // ---------------------------------------------------------------------------
 api.post("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
-  const { title, content, date, location_id, category_id, note_type_id, custom_fields, created_at, slug, is_encrypted, password_hash } = req.body || {};
+  const { title, content, date, location_id, category_id, note_type_id, custom_fields, created_at, updated_at, slug, is_encrypted, password_hash } = req.body || {};
   const noteContent = await normalizeNoteContentForStorage(content || "", custom_fields);
   const tagsArr = extractTags(noteContent);
   const peopleArr = extractPeople(noteContent);
@@ -2789,6 +2793,11 @@ api.post("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
     if (created_at) {
       const parsed = new Date(created_at);
       if (!isNaN(parsed.getTime())) values.createdAt = parsed;
+    }
+    // Timelog notes: updated_at is the end of the logged time
+    if (updated_at && effectiveNoteTypeId === TIMELOG_TYPE_ID) {
+      const parsed = new Date(updated_at);
+      if (!isNaN(parsed.getTime())) values.updatedAt = parsed;
     }
 
     await db.insert(notes).values(values);
@@ -3227,7 +3236,7 @@ api.patch("/notes/:note_id/tasks", authMiddleware, async (req: AuthRequest, res:
     if (next !== before) {
       const updated = await db
         .update(notes)
-        .set({ content: next, updatedAt: new Date() })
+        .set({ content: next, updatedAt: touchUpdatedAt() })
         .where(and(eq(notes.noteId, current.noteId), eq(notes.content, before)))
         .returning({ noteId: notes.noteId });
       if (updated.length === 0) {
@@ -3286,7 +3295,7 @@ api.put("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Respons
     const current = found[0];
     const noteId = current.noteId;
 
-    const { title, content, date, location_id, category_id, note_type_id, custom_fields, created_at, slug, archived, is_encrypted, password_hash } = req.body || {};
+    const { title, content, date, location_id, category_id, note_type_id, custom_fields, created_at, updated_at, slug, archived, is_encrypted, password_hash } = req.body || {};
 
     if (current.archived && archived === undefined) {
       return res.status(403).json({ detail: "Arşivlenmiş notlar düzenlenemez. Lütfen önce arşivden çıkarın." });
@@ -3338,7 +3347,8 @@ api.put("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Respons
       noteTypeId: effectiveNoteTypeId,
       customFields: finalCustomFields,
       period: newPeriod,
-      updatedAt: new Date(),
+      // Timelog: created_at/updated_at are the logged start/end, edited by hand
+      updatedAt: effectiveNoteTypeId === TIMELOG_TYPE_ID ? current.updatedAt : new Date(),
     };
     if (archived !== undefined) {
       updateData.archived = Boolean(archived);
@@ -3358,6 +3368,10 @@ api.put("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Respons
     if (created_at) {
       const parsed = new Date(created_at);
       if (!isNaN(parsed.getTime())) updateData.createdAt = parsed;
+    }
+    if (updated_at && effectiveNoteTypeId === TIMELOG_TYPE_ID) {
+      const parsed = new Date(updated_at);
+      if (!isNaN(parsed.getTime())) updateData.updatedAt = parsed;
     }
 
     await db.update(notes).set(updateData).where(eq(notes.noteId, noteId));
@@ -3502,7 +3516,7 @@ api.post("/notes/:note_id/versions/:version_id/restore", authMiddleware, async (
       customFields: targetVer.customFields || {},
       isEncrypted: Boolean(targetVer.isEncrypted),
       passwordHash: targetVer.passwordHash || null,
-      updatedAt: new Date(),
+      updatedAt: touchUpdatedAt(),
     };
 
     await db.update(notes).set(updateData).where(eq(notes.noteId, noteId));
@@ -3561,7 +3575,7 @@ api.patch("/notes/:note_id/pin", authMiddleware, async (req: AuthRequest, res: R
       return res.status(403).json({ detail: "Arşivlenmiş notlar panoya sabitlenemez. Lütfen önce arşivden çıkarın." });
     }
     const newPinned = !current.pinned;
-    await db.update(notes).set({ pinned: newPinned, updatedAt: new Date() }).where(eq(notes.noteId, current.noteId));
+    await db.update(notes).set({ pinned: newPinned, updatedAt: touchUpdatedAt() }).where(eq(notes.noteId, current.noteId));
     
     const updated = (await db.select().from(notes).where(eq(notes.noteId, current.noteId)).limit(1))[0];
     res.json({
@@ -3613,7 +3627,7 @@ const handleArchiveToggle = async (req: AuthRequest, res: Response) => {
     const newArchived = req.body?.archived !== undefined ? Boolean(req.body.archived) : !current.archived;
     const updateValues: any = {
       archived: newArchived,
-      updatedAt: new Date(),
+      updatedAt: touchUpdatedAt(),
     };
     // Auto unpin when archiving
     if (newArchived) {
@@ -3738,6 +3752,17 @@ api.get("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
       filtered = filtered.filter((t) => t.name.startsWith(q) || t.name.includes(q));
     }
     filtered.sort((a, b) => a.name.localeCompare(b.name));
+    // with_counts=1: non-archived notes (in the selected space) carrying each tag
+    if (req.query.with_counts === "1" || req.query.with_counts === "true") {
+      const noteRows = await db.select({ tags: notes.tags, archived: notes.archived, spaceId: notes.spaceId }).from(notes).where(eq(notes.userId, userId));
+      const counts = new Map<string, number>();
+      for (const n of noteRows) {
+        if (n.archived) continue;
+        if (scope && (n.spaceId || scope.defaultSpaceId) !== scope.spaceId) continue;
+        for (const t of new Set<string>((n.tags || []).map((x: string) => x.toLowerCase()))) counts.set(t, (counts.get(t) || 0) + 1);
+      }
+      return res.json(filtered.map((t) => ({ ...t, note_count: counts.get(t.name.toLowerCase()) || 0 })));
+    }
     res.json(filtered);
   } catch (err: any) {
     res.status(500).json({ detail: "Etiketler yüklenemedi", error: err.message });
@@ -3851,7 +3876,7 @@ api.put("/tags/:tag_id", authMiddleware, async (req: AuthRequest, res: Response)
           if (hasTag) {
             const newContent = (n.content || "").replace(regex, () => `#${newName}`);
             const newTags = Array.from(new Set((n.tags || []).map((t) => (t === oldName ? newName : t))));
-            await db.update(notes).set({ content: newContent, tags: newTags, updatedAt: new Date() }).where(eq(notes.noteId, n.noteId));
+            await db.update(notes).set({ content: newContent, tags: newTags, updatedAt: touchUpdatedAt() }).where(eq(notes.noteId, n.noteId));
           }
         }
       }
@@ -3941,7 +3966,7 @@ api.put("/people/:person_id", authMiddleware, async (req: AuthRequest, res: Resp
           if (n.people && n.people.includes(oldName)) {
             const newContent = n.content.replace(regex, () => `@${newName}`);
             const newPeople = n.people.map((p) => (p === oldName ? newName : p));
-            await db.update(notes).set({ content: newContent, people: newPeople, updatedAt: new Date() }).where(eq(notes.noteId, n.noteId));
+            await db.update(notes).set({ content: newContent, people: newPeople, updatedAt: touchUpdatedAt() }).where(eq(notes.noteId, n.noteId));
           }
         }
       }
@@ -4811,6 +4836,14 @@ async function startServer() {
     await runOnce("2026_12_06_016_timelog_tags_to_notes", async () => {
       const r = await migrateTimelogTagsToNotes();
       console.log(`[Migrations] timelog: ${r.notes} notes converted, ${r.skipped} kept their type, ${r.tags} tags made plain`);
+    });
+    await runOnce("2026_12_06_017_timelog_duration_to_dates", async () => {
+      const r = await migrateTimelogDurationsToDates();
+      console.log(`[Migrations] timelog: ${r.notes} notes moved their duration into created/updated dates`);
+    });
+    await runOnce("2026_12_06_018_retire_collection_note_type", async () => {
+      const r = await retireCollectionNoteType();
+      console.log(`[Migrations] collections: ${r.notes} list notes became plain notes`);
     });
     // Optional: pgvector on Postgres servers that have the extension
     await initPgvector(Boolean(pool));

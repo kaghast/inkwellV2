@@ -15,7 +15,6 @@ import type { HabitValueType } from "@/lib/tagValues";
 const pad = (n: number) => String(n).padStart(2, "0");
 const localDay = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-const SCALE_COLORS = ["", "bg-red-500/70", "bg-orange-400/70", "bg-yellow-400/70", "bg-lime-500/70", "bg-emerald-500/80"];
 
 /**
  * Habit tracker backed by `tags` (tag_type = 'habit').
@@ -101,18 +100,6 @@ export default function HabitsPage() {
     } catch (err) {
       toast.error(formatApiError(err));
       load();
-    }
-  }
-
-  async function rate(day: string, field: "mood" | "energy") {
-    if (!data || day > today) return;
-    const cur = data.ratings.find((r) => r.day === day)?.[field] ?? null;
-    const next = cur == null ? 1 : cur >= 5 ? null : cur + 1;
-    try {
-      await habitApi.rate(day, { [field]: next });
-      load();
-    } catch (err) {
-      toast.error(formatApiError(err));
     }
   }
 
@@ -321,30 +308,6 @@ export default function HabitsPage() {
                     </tr>
                   );
                 })}
-                {(["mood", "energy"] as const).map((field) => (
-                  <tr key={field}>
-                    <td className="sticky left-0 z-10 bg-card pr-2 pt-2 text-sm text-muted-foreground">{field === "mood" ? "Ruh hali" : "Enerji"}</td>
-                    {data.days.map((d) => {
-                      const v = data.ratings.find((r) => r.day === d)?.[field] ?? null;
-                      const future = d > today;
-                      return (
-                        <td key={d} className="pt-2">
-                          <button
-                            type="button"
-                            disabled={future}
-                            onClick={() => rate(d, field)}
-                            className={`${cell} ${v ? `${SCALE_COLORS[v]} border-transparent font-bold text-white` : "border-dashed border-border"} ${future ? "opacity-30" : "cursor-pointer"}`}
-                            title={`${field === "mood" ? "Ruh hali" : "Enerji"} ${d}: ${v ?? "—"} (tıkla: 1→5→boş)`}
-                            data-testid={`rating-${field}-${d}`}
-                          >
-                            {v ?? ""}
-                          </button>
-                        </td>
-                      );
-                    })}
-                    <td />
-                  </tr>
-                ))}
               </tbody>
             </table>
           </div>

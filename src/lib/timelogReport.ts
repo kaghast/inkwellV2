@@ -1,14 +1,15 @@
 // Pure aggregation for the timelog report (Reports > Timelog).
-// Entries come from GET /api/reports/timelog: one per note of the "Timelog"
-// note type, with the minutes of its "Süre (dk)" field. Everything here is
-// synchronous so filters and grouping react instantly in the browser.
-
-import { parseNumericTagValue } from "./tagValues";
-import { TIMELOG_DURATION_FIELD } from "./objectTypes";
+// Entries come from GET /api/reports/timelog: one per note of the built-in
+// "Timelog" note type, whose created_at / updated_at are the start / end of the
+// logged time. Everything here is synchronous so filters and grouping react
+// instantly in the browser.
 
 export interface TimelogEntry {
   note_id: string;
   title: string;
+  /** Start / end of the logged time, ISO (the note's created_at / updated_at). */
+  start?: string;
+  end?: string;
   day: string; // YYYY-MM-DD
   minutes: number;
   area_ids: string[];
@@ -22,12 +23,26 @@ export interface TimelogAreaRef {
   parent_id: string | null;
 }
 
-/** Minutes stored in a timelog note's duration field (number or "45", "45 dk"); null when unset or not positive. */
-export function timelogMinutes(customFields: Record<string, any> | null | undefined): number | null {
-  const raw = customFields?.[TIMELOG_DURATION_FIELD];
-  if (raw === null || raw === undefined || raw === "") return null;
-  const n = typeof raw === "number" ? raw : parseNumericTagValue(String(raw));
-  return n !== null && Number.isFinite(n) && n > 0 ? n : null;
+/** Whole minutes from start to end (ISO strings or Dates); 0 when the end is not after the start. */
+export function timelogSpanMinutes(start: string | Date | null | undefined, end: string | Date | null | undefined): number {
+  const s = start ? new Date(start).getTime() : NaN;
+  const e = end ? new Date(end).getTime() : NaN;
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return 0;
+  return Math.round((e - s) / 60000);
+}
+
+/** YYYY-MM-DD of a moment in this device's time zone. */
+export function localDay(iso: string | Date): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Entries regrouped by the local day of their start, keeping only days inside [from, to]. */
+export function withLocalDays(entries: TimelogEntry[], from: string, to: string): TimelogEntry[] {
+  return entries
+    .map((e) => (e.start ? { ...e, day: localDay(e.start) } : e))
+    .filter((e) => (!from || e.day >= from) && (!to || e.day <= to));
 }
 
 export type Granularity = "day" | "month" | "quarter";

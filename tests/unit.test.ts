@@ -410,14 +410,12 @@ describe("monthly review facts", () => {
 
   test("counts tasks by state and finds tasks postponed twice", () => {
     assert.equal(taskKey("Vergi → [[x]]"), "vergi");
-    const f = reviewFacts(pages, [{ name: "Okuma", done: 3, days: 5 }], [{ mood: 4, energy: 2 }, { mood: 3, energy: null }]);
+    const f = reviewFacts(pages, [{ name: "Okuma", done: 3, days: 5 }]);
     assert.equal(f.days_logged, 3, "an empty day is not counted");
     assert.deepEqual(f.tasks, { done: 1, open: 1, migrated: 2, scheduled: 1, cancelled: 1 });
     assert.equal(f.events, 1);
     assert.deepEqual(f.postponed, [{ text: "vergi", times: 2 }]);
     assert.deepEqual(f.top_tags[0], { tag: "iş", count: 2 });
-    assert.equal(f.mood_avg, 3.5);
-    assert.equal(f.energy_avg, 2);
   });
 
   test("sources skip empty pages and the prompt carries counts and sources", () => {
@@ -1136,7 +1134,7 @@ describe("typed tags (plain, habit, collection) and parenthesized values", () =>
 
   test("collection tags open a list of their non-archived notes", async () => {
     const { collectionNotes, tagPath } = await import("../src/lib/tagCollections");
-    assert.equal(tagPath({ name: "okunacaklar", tag_type: "collection" }), "/collection/okunacaklar");
+    assert.equal(tagPath({ name: "okunacaklar", tag_type: "collection" }), "/journal/collections/tag/okunacaklar");
     assert.equal(tagPath({ name: "iş", tag_type: "plain" }), "/tag/i%C5%9F");
     const n = (id: string, date: string, tags: string[], extra: Record<string, any> = {}) => ({ note_id: id, title: id, date, tags, ...extra });
     const notes = [
@@ -1240,17 +1238,23 @@ describe("timelog report aggregation", () => {
     assert.equal(bucketLabel("2026-02", "month"), "Şub 2026");
   });
 
-  test("reads minutes from the Timelog note type's duration field", async () => {
-    const { timelogMinutes } = await import("../src/lib/timelogReport");
-    const { SYSTEM_TYPE_BY_KEY, TIMELOG_TYPE_ID, TIMELOG_DURATION_FIELD } = await import("../src/lib/objectTypes");
+  test("Timelog duration is created_at → updated_at; only the built-in type counts", async () => {
+    const { timelogSpanMinutes, withLocalDays, localDay } = await import("../src/lib/timelogReport");
+    const { SYSTEM_TYPE_BY_KEY, SYSTEM_TYPE_BY_ID, TIMELOG_TYPE_ID, LEGACY_COLLECTION_TYPE_ID, isReservedTypeName } = await import("../src/lib/objectTypes");
     assert.equal(SYSTEM_TYPE_BY_KEY.timelog.type_id, TIMELOG_TYPE_ID);
-    assert.equal(SYSTEM_TYPE_BY_KEY.timelog.fields[0].id, TIMELOG_DURATION_FIELD);
-    assert.equal(timelogMinutes({ duration: 45 }), 45);
-    assert.equal(timelogMinutes({ duration: "90" }), 90);
-    assert.equal(timelogMinutes({ duration: "30 dk" }), 30);
-    assert.equal(timelogMinutes({ duration: 0 }), null);
-    assert.equal(timelogMinutes({ duration: "abc" }), null);
-    assert.equal(timelogMinutes({}), null);
+    assert.deepEqual(SYSTEM_TYPE_BY_KEY.timelog.fields, [], "no manual duration field");
+    assert.equal(SYSTEM_TYPE_BY_ID[LEGACY_COLLECTION_TYPE_ID], undefined, "Koleksiyon note type is retired");
+    assert.equal(timelogSpanMinutes("2026-03-01T09:00:00Z", "2026-03-01T10:45:00Z"), 105);
+    assert.equal(timelogSpanMinutes("2026-03-01T09:00:00Z", "2026-03-01T09:00:00Z"), 0);
+    assert.equal(timelogSpanMinutes("2026-03-01T10:00:00Z", "2026-03-01T09:00:00Z"), 0);
+    assert.equal(timelogSpanMinutes(null, "2026-03-01T09:00:00Z"), 0);
+    const start = new Date(2026, 2, 1, 23, 30).toISOString();
+    const [e] = withLocalDays([{ note_id: "a", title: "", start, day: "x", minutes: 30, area_ids: [], tags: [] }], "2026-03-01", "2026-03-01");
+    assert.equal(e.day, localDay(start), "grouped by the local day of the start");
+    assert.equal(withLocalDays([{ note_id: "a", title: "", start, day: "x", minutes: 30, area_ids: [], tags: [] }], "2026-03-02", "2026-03-31").length, 0);
+    assert.equal(isReservedTypeName("Timelog"), true);
+    assert.equal(isReservedTypeName(" time-log "), true);
+    assert.equal(isReservedTypeName("Toplantı"), false);
   });
 
   test("tag filter keeps notes with any selected tag and limits tag series to the selection", async () => {
@@ -1328,5 +1332,40 @@ describe("drawing blocks (Excalidraw scenes)", () => {
     assert.equal(arrow.endArrowhead, "arrow");
     assert.equal(sticky.backgroundColor, "#ffec99");
     assert.deepEqual([stickyText.text, stickyText.x, stickyText.y], ["Not", 112, 112]);
+  });
+});
+
+describe("Today agenda helpers", async () => {
+  const { agendaItems, isoAt, minutesInDay, isoWeekNumber, weekDays, monthWeeks, snap, hhmmOf, localNoteDate } = await import("../src/lib/agenda");
+
+  test("isoAt / minutesInDay round-trip in local time", () => {
+    const iso = isoAt("2026-12-06", 9 * 60 + 30);
+    assert.equal(minutesInDay(iso, "2026-12-06"), 570);
+    assert.equal(minutesInDay(iso, "2026-12-05"), 570 + 1440);
+    assert.equal(localNoteDate(iso), "2026-12-06T09:30:00");
+    assert.equal(hhmmOf(570), "09:30");
+    assert.equal(snap(52), 45);
+    assert.equal(snap(53), 60);
+  });
+
+  test("agendaItems keeps the day's entries, clips them and lays overlaps side by side", () => {
+    const day = "2026-12-06";
+    const e = (id: string, s: number, f: number) => ({ note_id: id, title: id, start: isoAt(day, s), end: isoAt(day, f) });
+    const items = agendaItems([e("a", 540, 600), e("b", 570, 630), e("c", 660, 720), e("late", -60, 30), e("other", 1500, 1560)], day);
+    const by = Object.fromEntries(items.map((i) => [i.note_id, i]));
+    assert.deepEqual(Object.keys(by).sort(), ["a", "b", "c", "late"]);
+    assert.deepEqual([by.late.top, by.late.bottom], [0, 30]);
+    assert.deepEqual([by.a.lane, by.b.lane, by.a.lanes, by.b.lanes], [0, 1, 2, 2]);
+    assert.deepEqual([by.c.lane, by.c.lanes], [0, 1]);
+  });
+
+  test("week number, week days and month weeks (Monday first)", () => {
+    assert.equal(isoWeekNumber("2026-12-06"), 49);
+    assert.equal(isoWeekNumber("2027-01-01"), 53);
+    assert.deepEqual(weekDays("2026-12-06"), ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]);
+    const weeks = monthWeeks("2026-12-15");
+    assert.equal(weeks[0].days[0], "2026-11-30");
+    assert.equal(weeks[weeks.length - 1].days[6], "2027-01-03");
+    assert.deepEqual(weeks.map((w) => w.week), [49, 50, 51, 52, 53]);
   });
 });

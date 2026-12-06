@@ -29,9 +29,14 @@ export const PLAIN_TYPE_ID = "type_plain";
 export const CARD_TYPE_ID = "type_card";
 export const DAILY_TYPE_ID = "type_daily";
 export const MONTHLY_TYPE_ID = "type_monthly";
-export const COLLECTION_TYPE_ID = "type_collection";
-/** Time records; Reports > Timelog sums their duration field. */
+/** Former "Koleksiyon" list type, retired: collections are collection-type tags now. */
+export const LEGACY_COLLECTION_TYPE_ID = "type_collection";
+/**
+ * Time records. The note's own created_at / updated_at are the start / end of the
+ * logged time (edited by hand, never moved by other writes); the duration is the gap.
+ */
 export const TIMELOG_TYPE_ID = "type_timelog";
+/** Former manual duration field (minutes), migrated into created_at / updated_at. */
 export const TIMELOG_DURATION_FIELD = "duration";
 /** Journal pages the app creates itself (one per day / month); never picked by capture or templates. */
 export const JOURNAL_PAGE_TYPE_IDS = [DAILY_TYPE_ID, MONTHLY_TYPE_ID];
@@ -44,10 +49,9 @@ export const SYSTEM_OBJECT_TYPES: SystemObjectType[] = [
   { type_id: CARD_TYPE_ID, key: "task", name: "Kart", description: "Kanban panosu ve görevler için kart", color: "#8b5cf6", icon: "Kanban", fields: [] },
   { type_id: DAILY_TYPE_ID, key: "daily", name: "Günlük Not", description: "Her gün için otomatik günlük not", color: "#f59e0b", icon: "Sun", fields: [] },
   { type_id: MONTHLY_TYPE_ID, key: "monthly", name: "Aylık Kayıt", description: "Her ay için bir sayfa: hedefler, görevler, notlar", color: "#d97706", icon: "CalendarDays", fields: [] },
-  { type_id: COLLECTION_TYPE_ID, key: "collection", name: "Koleksiyon", description: "Bir konu etrafındaki liste: okunacaklar, fikirler, alışveriş…", color: "#0d9488", icon: "Library", fields: [] },
   {
-    type_id: TIMELOG_TYPE_ID, key: "timelog", name: "Timelog", description: "Süre kaydı: notun tarihinde bir işe harcanan süre (dakika)", color: "#10b981", icon: "Timer",
-    fields: [{ id: TIMELOG_DURATION_FIELD, name: "Süre (dk)", type: "number", required: true, placeholder: "ör. 45" }],
+    type_id: TIMELOG_TYPE_ID, key: "timelog", name: "Timelog", description: "Süre kaydı: başlangıç (oluşturma) ile bitiş (güncelleme) zamanı arasındaki süre", color: "#10b981", icon: "Timer",
+    fields: [],
   },
   {
     type_id: "type_idea", key: "idea", name: "Fikir", description: "Ham fikirler ve ilhamlar", color: "#eab308", icon: "Lightbulb",
@@ -120,6 +124,12 @@ export const SYSTEM_TYPE_BY_KEY: Record<string, SystemObjectType> = Object.fromE
 export const SYSTEM_TYPE_BY_ID: Record<string, SystemObjectType> = Object.fromEntries(
   SYSTEM_OBJECT_TYPES.map((t) => [t.type_id, t])
 );
+
+/** Names users cannot give their own types (they would be mistaken for the built-in one). */
+export const RESERVED_TYPE_NAMES = ["timelog"];
+export function isReservedTypeName(name: string | null | undefined): boolean {
+  return RESERVED_TYPE_NAMES.includes(String(name || "").trim().toLowerCase().replace(/[\s_-]+/g, ""));
+}
 
 export function isSystemTypeId(typeId: string | null | undefined): boolean {
   return !!typeId && (typeId === "default" || typeId in SYSTEM_TYPE_BY_ID);
