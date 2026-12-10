@@ -15,7 +15,7 @@ import { createRelation } from "./relations";
 import { recordEvent } from "./analytics";
 import { AccessError, resolveTargetSpace } from "./workspaces";
 import { suggestRelated } from "./suggest";
-import { buildCaptureContent } from "./captureContent";
+import { buildCaptureContent, isBareUrl } from "./captureContent";
 import { readFileText } from "./fileText";
 import { logToDay } from "./today";
 import type { BulletKind } from "../../src/lib/tasks";
@@ -183,7 +183,8 @@ export async function processCapture(captureId: string) {
       provider: provider.id,
       type_id: typeId,
       type_confidence: extraction.type_confidence,
-      title: extraction.title || linkCtx?.title || "Adsız yakalama",
+      // A bare bookmark is named after the page it points to
+      title: (isBareUrl(cap) && linkCtx?.title) || extraction.title || linkCtx?.title || "Adsız yakalama",
       summary: extraction.summary,
       tags: extraction.tags,
       people: extraction.people,
@@ -366,7 +367,13 @@ export async function saveCaptureRaw(userId: string, captureId: string, opts: { 
   if (cap.status === "processed") throw new AccessError(409, "Bu yakalama zaten işlendi");
   const file = cap.fileId ? await fileMeta(userId, cap.fileId) : null;
   const content = buildCaptureContent(cap, file && cap.fileId ? { id: cap.fileId, ...file } : null);
-  const firstLine = (cap.rawText.split("\n").find((l) => l.trim()) || file?.name || cap.rawUrl || "Adsız yakalama").replace(/^#+\s*/, "").trim();
+  let firstLine = (cap.rawText.split("\n").find((l) => l.trim()) || file?.name || cap.rawUrl || "Adsız yakalama").replace(/^#+\s*/, "").trim();
+  // A bookmark saved as is: use the page title, not the address
+  if (isBareUrl(cap)) {
+    const s = (cap.suggestion || {}) as CaptureSuggestion;
+    const known = s.title && s.title !== "Adsız yakalama" && s.title !== cap.rawUrl ? s.title : null;
+    firstLine = known || (await pageTitle(cap.rawUrl!)) || firstLine;
+  }
   const typeId = opts.type_id || PLAIN_TYPE_ID;
   const obj = await createObject(userId, {
     title: firstLine.slice(0, 120),
@@ -411,6 +418,17 @@ export async function logCapture(userId: string, captureId: string, opts: { kind
 }
 
 const LOG_TEXT_MAX = 280;
+
+
+async function pageTitle(url: string): Promise<string | null> {
+  try {
+    const p = await Promise.race([linkPreview(url), new Promise<null>((r) => setTimeout(() => r(null), 6000))]);
+    const t = (p?.title || "").replace(/\s+/g, " ").trim();
+    return t ? t.slice(0, 200) : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function rejectCapture(userId: string, captureId: string) {
   const cap = await ownedCapture(userId, captureId);

@@ -1385,3 +1385,22 @@ describe('nearest saved location', async () => {
     assert.ok(Math.abs(distanceMeters(pins[0], pins[2]) - 351000) < 5000);
   });
 });
+
+describe("bookmarks", () => {
+  test("a link on its own line becomes a bookmark block; a titled link keeps its title", async () => {
+    const { markdownToBlokDataSync, blokToMarkdown, serializeBlokContent } = await import("../src/lib/blokContent");
+    const doc = markdownToBlokDataSync("https://example.com/a\n\nmetin\n\n[Başlık](https://example.com/b)\n\nhttps://youtu.be/dQw4w9WgXcQ");
+    const types = doc.blocks.map((b: any) => b.type);
+    assert.deepEqual(types, ["bookmark", "paragraph", "bookmark", "embed"]);
+    assert.deepEqual(doc.blocks[2].data, { url: "https://example.com/b", title: "Başlık" });
+    // Round trip keeps the same markdown
+    assert.equal(blokToMarkdown(serializeBlokContent(doc)).trim(), "https://example.com/a\n\nmetin\n\n[Başlık](https://example.com/b)\n\nhttps://youtu.be/dQw4w9WgXcQ");
+  });
+  test("a capture that is only a link is a bookmark", async () => {
+    const { isBareUrl } = await import("../server/services/captureContent");
+    assert.equal(isBareUrl({ rawText: "https://x.test/a", rawUrl: "https://x.test/a" }), true);
+    assert.equal(isBareUrl({ rawText: "", rawUrl: "https://x.test/a" }), true);
+    assert.equal(isBareUrl({ rawText: "oku: https://x.test/a", rawUrl: "https://x.test/a" }), false);
+    assert.equal(isBareUrl({ rawText: "not", rawUrl: null }), false);
+  });
+});

@@ -19,6 +19,7 @@ import WeekMonthWidget from "@/components/today/WeekMonthWidget";
 import DayAgenda from "@/components/today/DayAgenda";
 import DayHabits from "@/components/today/DayHabits";
 import PinnedAndTasks from "@/components/today/PinnedAndTasks";
+import DayInbox from "@/components/today/DayInbox";
 import { addDays, agendaItems, hhmmOf, ymd, type AgendaSource } from "@/lib/agenda";
 import { formatMinutes } from "@/lib/timelogReport";
 import type { CalendarCounts } from "@/types";
@@ -26,7 +27,8 @@ import type { CalendarCounts } from "@/types";
 /**
  * Today: three columns.
  *  1. Week (scroll down for the month) and the hourly agenda of Timelog notes.
- *  2. The selected day's notes (Timelogs left out) under the week and month notes, and its habits.
+ *  2. The selected day's notes (Timelogs left out) under the week and month notes, the Inbox
+ *     (inside the daily note section) and the day's habits.
  *  3. Pinned notes and open tasks.
  */
 export default function TodayPage() {
@@ -226,6 +228,8 @@ export default function TodayPage() {
                     </DropdownMenu>
                   </div>
                 )}
+                {/* The Inbox lives here: what was captured, waiting to become notes */}
+                <DayInbox date={date} isToday={isToday} dayCaptures={data.captures || []} onChanged={changed} />
                 {data.daily_note && (
                   <div className="mt-3 border-t border-border/60 pt-3">
                     <QuickLog onSubmit={addToDay} kinds={["task", "event", "note", "object"]} testId="today-log-form" />
