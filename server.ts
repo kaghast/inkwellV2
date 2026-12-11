@@ -513,6 +513,7 @@ api.get("/backup/export", authMiddleware, async (req: AuthRequest, res: Response
           name: g.name,
           type: g.type,
           color: g.color,
+          order_index: g.orderIndex ?? 0,
           created_at: g.createdAt.toISOString(),
         })),
         categories: userCategories.map((c) => ({
@@ -614,6 +615,7 @@ api.post("/backup/import", authMiddleware, async (req: AuthRequest, res: Respons
           name: g.name,
           type: g.type,
           color: g.color || "#6366f1",
+          orderIndex: Number(g.order_index) || 0,
         });
       }
     }
@@ -1749,21 +1751,28 @@ app.get(["/api/auth/google/callback", "/api/auth/google/callback/"], handleGoogl
 // ---------------------------------------------------------------------------
 // Item Groups Endpoints (Tags, People, Locations, Categories)
 // ---------------------------------------------------------------------------
+function serializeGroup(g: typeof itemGroups.$inferSelect) {
+  return {
+    group_id: g.groupId,
+    user_id: g.userId,
+    name: g.name,
+    type: g.type,
+    color: g.color,
+    order_index: g.orderIndex ?? 0,
+    created_at: g.createdAt.toISOString(),
+    updated_at: g.updatedAt.toISOString(),
+  };
+}
+
 api.get("/groups", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const type = req.query.type as string; // 'tags' | 'people' | 'locations' | 'categories'
   try {
     let query = db.select().from(itemGroups).where(eq(itemGroups.userId, userId));
     const all = await query;
-    let filtered = all.map((g) => ({
-      group_id: g.groupId,
-      user_id: g.userId,
-      name: g.name,
-      type: g.type,
-      color: g.color,
-      created_at: g.createdAt.toISOString(),
-      updated_at: g.updatedAt.toISOString(),
-    }));
+    // Dragged order first; groups never reordered keep their creation order
+    const sorted = [...all].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0) || a.createdAt.getTime() - b.createdAt.getTime());
+    let filtered = sorted.map(serializeGroup);
     if (type) {
       filtered = filtered.filter((g) => g.type === type);
     }
@@ -1785,25 +1794,41 @@ api.post("/groups", authMiddleware, async (req: AuthRequest, res: Response) => {
 
   const groupId = genId("grp");
   try {
+    const siblings = await db.select({ o: itemGroups.orderIndex }).from(itemGroups).where(and(eq(itemGroups.userId, userId), eq(itemGroups.type, type)));
+    const last = siblings.reduce((m: number, r: { o: number | null }) => Math.max(m, r.o ?? 0), 0);
     await db.insert(itemGroups).values({
       groupId,
       userId,
       name: name.trim(),
       type,
       color: color || null,
+      orderIndex: siblings.length ? last + 1 : 0,
     });
     const created = (await db.select().from(itemGroups).where(eq(itemGroups.groupId, groupId)).limit(1))[0];
-    res.json({
-      group_id: created.groupId,
-      user_id: created.userId,
-      name: created.name,
-      type: created.type,
-      color: created.color,
-      created_at: created.createdAt.toISOString(),
-      updated_at: created.updatedAt.toISOString(),
-    });
+    res.json(serializeGroup(created));
   } catch (err: any) {
     res.status(500).json({ detail: "Grup oluşturulamadı", error: err.message });
+  }
+});
+
+/** Saves the dragged order of a user's groups: ids in their new order. */
+api.put("/groups/order", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const userId = req.user!.userId;
+  const ids = (req.body || {}).ids;
+  if (!Array.isArray(ids) || ids.length > 500 || !ids.every((x: unknown) => typeof x === "string")) {
+    return res.status(400).json({ detail: "Geçersiz sıralama" });
+  }
+  try {
+    const owned = new Set(
+      ((await db.select({ id: itemGroups.groupId }).from(itemGroups).where(eq(itemGroups.userId, userId))) as { id: string }[]).map((r) => r.id)
+    );
+    const ordered = (ids as string[]).filter((x, i, a) => owned.has(x) && a.indexOf(x) === i);
+    for (let i = 0; i < ordered.length; i++) {
+      await db.update(itemGroups).set({ orderIndex: i, updatedAt: new Date() }).where(and(eq(itemGroups.groupId, ordered[i]), eq(itemGroups.userId, userId)));
+    }
+    res.json({ ok: true, ids: ordered });
+  } catch (err: any) {
+    res.status(500).json({ detail: "Sıralama kaydedilemedi", error: err.message });
   }
 });
 
@@ -1824,15 +1849,7 @@ api.put("/groups/:group_id", authMiddleware, async (req: AuthRequest, res: Respo
 
     await db.update(itemGroups).set(updateObj).where(eq(itemGroups.groupId, groupId));
     const updated = (await db.select().from(itemGroups).where(eq(itemGroups.groupId, groupId)).limit(1))[0];
-    res.json({
-      group_id: updated.groupId,
-      user_id: updated.userId,
-      name: updated.name,
-      type: updated.type,
-      color: updated.color,
-      created_at: updated.createdAt.toISOString(),
-      updated_at: updated.updatedAt.toISOString(),
-    });
+    res.json(serializeGroup(updated));
   } catch (err: any) {
     res.status(500).json({ detail: "Grup güncellenemedi", error: err.message });
   }

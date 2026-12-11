@@ -23,6 +23,8 @@ export const itemGroups = pgTable('item_groups', {
   name: text('name').notNull(),
   type: text('type').notNull(), // 'tags' | 'people' | 'locations' | 'categories'
   color: text('color'),
+  /** Position among the user's groups of the same type (drag to reorder). */
+  orderIndex: doublePrecision('order_index').default(0).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

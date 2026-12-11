@@ -18,6 +18,8 @@ export interface ItemGroup {
   name: string;
   type: GroupType;
   color?: string | null;
+  /** Position among groups of the same type (drag to reorder). */
+  order_index?: number;
   created_at?: string;
   updated_at?: string;
 }

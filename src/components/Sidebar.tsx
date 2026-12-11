@@ -495,6 +495,12 @@ export default function Sidebar({
 
   // Drag-over styling state
   const [dragOverGroupId, setDragOverGroupId] = useState<string | "ungrouped" | null>(null);
+  // Reordering groups by dragging their header
+  const [draggingGroupId, setDraggingGroupId] = useState<string | null>(null);
+  const [groupDropTarget, setGroupDropTarget] = useState<{ id: string; after: boolean } | null>(null);
+  const [groupOrder, setGroupOrder] = useState<Record<string, string[]>>({});
+  // Fresh groups from the server already carry the saved order
+  useEffect(() => setGroupOrder({}), [groups]);
 
   // New Sticker Modal State
   const [stickerModalOpen, setStickerModalOpen] = useState(false);
@@ -767,11 +773,42 @@ export default function Sidebar({
   );
 
   // Current tab's groups
-  const currentGroups = groups.filter((g) => g.type === activeTab);
+  const tabGroups = groups.filter((g) => g.type === activeTab);
+  const localOrder = groupOrder[activeTab];
+  const currentGroups = localOrder
+    ? [...tabGroups].sort((a, b) => {
+        const ia = localOrder.indexOf(a.group_id);
+        const ib = localOrder.indexOf(b.group_id);
+        return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
+      })
+    : tabGroups;
+
+  /** Moves a group before or after another and saves the new order. */
+  const moveGroup = async (dragId: string, targetId: string, after: boolean) => {
+    if (dragId === targetId) return;
+    const ids = currentGroups.map((g) => g.group_id).filter((x) => x !== dragId);
+    const at = ids.indexOf(targetId);
+    if (at < 0) return;
+    ids.splice(after ? at + 1 : at, 0, dragId);
+    if (ids.join() === currentGroups.map((g) => g.group_id).join()) return;
+    const tab = activeTab;
+    setGroupOrder((prev) => ({ ...prev, [tab]: ids }));
+    try {
+      await api.put("/groups/order", { ids });
+      onChange?.();
+    } catch (err: any) {
+      setGroupOrder((prev) => {
+        const next = { ...prev };
+        delete next[tab];
+        return next;
+      });
+      toast.error(formatApiError(err) || "Sıralama kaydedilemedi");
+    }
+  };
 
   return (
     <aside className="w-full h-full flex flex-col p-3 select-none overflow-hidden" data-testid="sidebar-component">
-      {/* 5-Tab Header Switcher: Etiketler, Kişiler, Konumlar, Sticker/Emoji, Cümleler */}
+      {/* 5-Tab Header Switcher (icons only; names in tooltips): Etiketler, Kişiler, Konumlar, Sticker/Emoji, Cümleler */}
       <div className="grid grid-cols-5 p-1 bg-muted/60 rounded-md border border-border/60 mb-2 shrink-0 gap-0.5">
         {/* Tab 1: Tags */}
         <button
@@ -782,15 +819,15 @@ export default function Sidebar({
             setIsCreatingGroup(false);
           }}
           data-testid="sidebar-tab-tags"
-          className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1 px-1 rounded text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center justify-center h-7 rounded transition-all cursor-pointer ${
             activeTab === "tags"
               ? "bg-card text-foreground shadow-2xs font-semibold"
               : "text-muted-foreground hover:text-foreground"
           }`}
           title="Etiketler (#)"
+          aria-label="Etiketler (#)"
         >
-          <Hash className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-          <span className="truncate text-[11px]">Etiket</span>
+          <Hash className="w-4 h-4 text-sky-500 shrink-0" />
         </button>
 
         {/* Tab 2: People */}
@@ -802,15 +839,15 @@ export default function Sidebar({
             setIsCreatingGroup(false);
           }}
           data-testid="sidebar-tab-people"
-          className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1 px-1 rounded text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center justify-center h-7 rounded transition-all cursor-pointer ${
             activeTab === "people"
               ? "bg-card text-foreground shadow-2xs font-semibold"
               : "text-muted-foreground hover:text-foreground"
           }`}
           title="Kişiler (@)"
+          aria-label="Kişiler (@)"
         >
-          <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-          <span className="truncate text-[11px]">Kişi</span>
+          <Users className="w-4 h-4 text-emerald-500 shrink-0" />
         </button>
 
         {/* Tab 3: Locations */}
@@ -822,15 +859,15 @@ export default function Sidebar({
             setIsCreatingGroup(false);
           }}
           data-testid="sidebar-tab-locations"
-          className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1 px-1 rounded text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center justify-center h-7 rounded transition-all cursor-pointer ${
             activeTab === "locations"
               ? "bg-card text-foreground shadow-2xs font-semibold"
               : "text-muted-foreground hover:text-foreground"
           }`}
           title="Konumlar (📍)"
+          aria-label="Konumlar (📍)"
         >
-          <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-          <span className="truncate text-[11px]">Konum</span>
+          <MapPin className="w-4 h-4 text-rose-500 shrink-0" />
         </button>
 
         {/* Tab 4: Stickers & Emojis */}
@@ -842,15 +879,15 @@ export default function Sidebar({
             setIsCreatingGroup(false);
           }}
           data-testid="sidebar-tab-stickers"
-          className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1 px-1 rounded text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center justify-center h-7 rounded transition-all cursor-pointer ${
             activeTab === "stickers"
               ? "bg-card text-foreground shadow-2xs font-semibold"
               : "text-muted-foreground hover:text-foreground"
           }`}
           title="Sticker, İkon ve Emojiler"
+          aria-label="Sticker, İkon ve Emojiler"
         >
-          <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          <span className="truncate text-[11px]">Emoji</span>
+          <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
         </button>
 
         {/* Tab 5: Keywords & Phrases */}
@@ -862,15 +899,15 @@ export default function Sidebar({
             setIsCreatingGroup(false);
           }}
           data-testid="sidebar-tab-phrases"
-          className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1 px-1 rounded text-xs font-medium transition-all cursor-pointer ${
+          className={`flex items-center justify-center h-7 rounded transition-all cursor-pointer ${
             activeTab === "phrases"
               ? "bg-card text-foreground shadow-2xs font-semibold"
               : "text-muted-foreground hover:text-foreground"
           }`}
           title="Anahtar Sözcükler & Cümleler (Maks 120 Karakter)"
+          aria-label="Anahtar Sözcükler & Cümleler (Maks 120 Karakter)"
         >
-          <MessageSquareQuote className="w-3.5 h-3.5 text-violet-500 shrink-0" />
-          <span className="truncate text-[11px]">Cümle</span>
+          <MessageSquareQuote className="w-4 h-4 text-violet-500 shrink-0" />
         </button>
       </div>
 
@@ -1148,21 +1185,62 @@ export default function Sidebar({
           return (
             <div
               key={group.group_id}
+              data-testid={`sidebar-group-${group.group_id}`}
               onDragOver={(e) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
+                if (draggingGroupId) {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const after = e.clientY > r.top + r.height / 2;
+                  if (groupDropTarget?.id !== group.group_id || groupDropTarget.after !== after) setGroupDropTarget({ id: group.group_id, after });
+                  return;
+                }
                 setDragOverGroupId(group.group_id);
               }}
               onDragLeave={() => setDragOverGroupId(null)}
-              onDrop={(e) => handleDropItem(e, group.group_id)}
-              className={`rounded-lg border transition-all duration-150 overflow-hidden ${
-                isDragOver
+              onDrop={(e) => {
+                if (draggingGroupId) {
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const after = e.clientY > r.top + r.height / 2;
+                  const dragId = draggingGroupId;
+                  setDraggingGroupId(null);
+                  setGroupDropTarget(null);
+                  moveGroup(dragId, group.group_id, after);
+                  return;
+                }
+                handleDropItem(e, group.group_id);
+              }}
+              className={`relative rounded-lg border transition-all duration-150 overflow-hidden ${
+                draggingGroupId === group.group_id
+                  ? "opacity-40 border-dashed border-border"
+                  : isDragOver
                   ? "border-primary bg-primary/10 ring-2 ring-primary/30"
                   : "border-border/60 bg-card/50 hover:border-border"
               }`}
             >
+              {groupDropTarget?.id === group.group_id && draggingGroupId && draggingGroupId !== group.group_id && (
+                <div
+                  className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-primary ${groupDropTarget.after ? "bottom-0" : "top-0"}`}
+                  data-testid="sidebar-group-drop-line"
+                />
+              )}
               {/* Group Header */}
-              <div className="group/header flex items-center justify-between px-2.5 py-1.5 bg-muted/40 hover:bg-muted/70 cursor-pointer text-xs font-medium">
+              <div
+                className="group/header flex items-center justify-between px-2.5 py-1.5 bg-muted/40 hover:bg-muted/70 cursor-pointer text-xs font-medium"
+                draggable={!isEditing}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("application/x-inkwell-group", group.group_id);
+                  setDraggingGroupId(group.group_id);
+                }}
+                onDragEnd={() => {
+                  setDraggingGroupId(null);
+                  setGroupDropTarget(null);
+                }}
+                data-testid={`sidebar-group-header-${group.group_id}`}
+              >
                 {isEditing ? (
                   <form
                     onSubmit={(e) => {
@@ -1195,6 +1273,10 @@ export default function Sidebar({
                     onClick={() => toggleGroup(group.group_id)}
                     className="flex items-center gap-1.5 min-w-0 flex-1 truncate"
                   >
+                    <GripVertical
+                      className="w-3 h-3 -ml-1 text-muted-foreground/40 group-hover/header:text-muted-foreground shrink-0 cursor-grab"
+                      aria-label="Sürükleyerek sırala"
+                    />
                     {isCollapsed ? (
                       <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                     ) : (
