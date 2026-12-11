@@ -21,7 +21,7 @@ const STATUS: Record<Capture["status"], { label: string; cls: string }> = {
 };
 
 const FILE_TEXT_METHOD: Record<string, string> = { text: "metin dosyası", docx: "Word", pptx: "PowerPoint", xlsx: "Excel", ocr: "OCR", transcript: "ses dökümü" };
-const RESOLUTION: Record<string, string> = { logged: "Günlüğe eklendi", accepted: "Kabul edildi", saved_raw: "Yapay zekasız kaydedildi", rejected: "Reddedildi" };
+const RESOLUTION: Record<string, string> = { logged: "Günlüğe eklendi", accepted: "Kabul edildi", saved_raw: "Yapay zekasız kaydedildi", rejected: "Reddedildi", auto: "Otomatik not oldu" };
 
 function isEditable(el: EventTarget | null) {
   const t = el as HTMLElement | null;

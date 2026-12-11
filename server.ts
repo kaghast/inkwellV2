@@ -4474,7 +4474,10 @@ const handleImageUpload = async (req: AuthRequest, res: Response) => {
   }
   const fileId = genId("file");
   const contentType = file.mimetype || "application/octet-stream";
-  const filename = file.originalname || "attachment";
+  // Multer reads the multipart file name as latin1; browsers send UTF-8 ("Toplantı.png")
+  const rawName = file.originalname || "attachment";
+  const utf8Name = Buffer.from(rawName, "latin1").toString("utf8");
+  const filename = /[\u0080-\u00ff]/.test(rawName) && !utf8Name.includes("\ufffd") ? utf8Name : rawName;
 
   try {
     // 1. Save to database

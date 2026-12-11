@@ -4,9 +4,10 @@
 // The raw text is stored before any processing, so nothing is lost when AI
 // is down, and "save without AI" is always possible.
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { db, captures, files, noteTypes, notes, people as peopleTable, type CaptureSuggestion } from "../../src/db/index";
+import { db, areas, captures, files, noteTypes, notes, people as peopleTable, tags as tagsTable, type CaptureSuggestion } from "../../src/db/index";
 import { DAILY_TYPE_ID, PLAIN_TYPE_ID, SYSTEM_OBJECT_TYPES, SYSTEM_TYPE_BY_ID, isJournalPageType } from "../../src/lib/objectTypes";
-import { extractWithFallback } from "../ai";
+import { activeProvider, extractWithFallback } from "../ai";
+import { areaChoices, buildAutoTagPrompt, imageTitle, parseAutoTagReply, ruleTags, type AutoTagInput } from "./autoTag";
 import type { TypeOption } from "../ai/types";
 import { enqueue, registerQueue } from "../jobs/queue";
 import { genId, todayIso } from "./notesCore";
@@ -418,6 +419,108 @@ export async function logCapture(userId: string, captureId: string, opts: { kind
 }
 
 const LOG_TEXT_MAX = 280;
+
+/**
+ * A pasted bookmark or image becomes a note at once (Ctrl+K). The title is the
+ * page title or the image's file name. Tags come from the AI model when one is
+ * set up, which also picks one of the user's areas; otherwise from rules.
+ */
+export async function autoSaveCapture(userId: string, captureId: string) {
+  const cap = await ownedCapture(userId, captureId);
+  if (cap.status === "processed") throw new AccessError(409, "Bu yakalama zaten işlendi");
+  const file = cap.fileId ? await fileMeta(userId, cap.fileId) : null;
+  const isImage = !!file && /^image\//.test(file.content_type);
+  const bookmark = !file && isBareUrl(cap);
+  if (!isImage && !bookmark) return saveCaptureRaw(userId, captureId);
+
+  let link: Awaited<ReturnType<LinkPreviewFn>> = null;
+  if (bookmark) {
+    try {
+      link = await Promise.race([linkPreview(cap.rawUrl!), new Promise<null>((r) => setTimeout(() => r(null), 6000))]);
+    } catch {
+      link = null;
+    }
+  }
+  const linkTitle = (link?.title || "").replace(/\s+/g, " ").trim();
+  const title = bookmark ? linkTitle || hostTitle(cap.rawUrl!) : imageTitle(file?.name);
+
+  const { provider } = await activeProvider(userId);
+  let imageText = "";
+  if (isImage && provider.isModel && cap.fileId) {
+    imageText = (await readFileText(userId, cap.fileId).catch(() => null))?.text || "";
+  }
+  const input: AutoTagInput = {
+    kind: bookmark ? "bookmark" : "image",
+    title,
+    url: cap.rawUrl,
+    site: link?.site || null,
+    description: link?.description || null,
+    fileName: file?.name || null,
+    contentType: file?.content_type || null,
+    imageText: imageText || null,
+  };
+  const existing: string[] = Array.from(
+    new Set(((await db.select({ name: tagsTable.name }).from(tagsTable).where(eq(tagsTable.userId, userId))) as { name: string }[]).map((t) => t.name))
+  );
+  const rules = ruleTags(input, existing);
+  let chosenTags = rules;
+  let areaId: string | null = null;
+  let tagger = "rules";
+  if (provider.isModel) {
+    const areaRows = await db
+      .select({ areaId: areas.areaId, parentId: areas.parentId, name: areas.name, description: areas.description, archived: areas.archived })
+      .from(areas)
+      .where(eq(areas.userId, userId));
+    const choices = areaChoices(areaRows);
+    try {
+      const { system, prompt } = buildAutoTagPrompt(input, existing, choices);
+      const reply = await provider.generate({ system, prompt, json: true, maxTokens: 300, task: "auto-tag" });
+      const parsed = parseAutoTagReply(reply, choices);
+      if (parsed && parsed.tags.length) {
+        chosenTags = parsed.tags;
+        tagger = provider.id;
+      }
+      if (parsed?.area_id) areaId = parsed.area_id;
+    } catch {
+      // The rules stand in when the model fails
+    }
+  }
+
+  const content = buildCaptureContent(cap, file && cap.fileId ? { id: cap.fileId, ...file } : null, { tags: chosenTags });
+  const obj = await createObject(userId, {
+    title: title.slice(0, 200),
+    content,
+    note_type_id: PLAIN_TYPE_ID,
+    date: cap.capturedOn,
+    space_id: cap.spaceId,
+    area_ids: areaId ? [areaId] : [],
+    source: { kind: "capture", capture_id: cap.captureId, capture_source: cap.source, url: cap.rawUrl || null, site: link?.site || null, auto: true },
+    ai_meta: { auto_tags: chosenTags, tagger, area_id: areaId },
+    version_summary: bookmark ? "Yer iminden otomatik oluşturuldu (v1)" : "Yapıştırılan görselden otomatik oluşturuldu (v1)",
+  });
+  await linkToDailyNote(userId, cap.capturedOn, obj.noteId);
+  await db
+    .update(captures)
+    .set({ status: "processed", resolution: "auto", objectId: obj.noteId, processedAt: new Date(), updatedAt: new Date() })
+    .where(eq(captures.captureId, captureId));
+  return {
+    capture: serializeCapture(await ownedCapture(userId, captureId)),
+    object_id: obj.noteId,
+    slug: obj.slug,
+    title,
+    tags: chosenTags,
+    area_id: areaId,
+    tagger,
+  };
+}
+
+function hostTitle(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url.slice(0, 120);
+  }
+}
 
 
 async function pageTitle(url: string): Promise<string | null> {

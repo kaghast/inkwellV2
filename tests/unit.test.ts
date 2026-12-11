@@ -1404,3 +1404,36 @@ describe("bookmarks", () => {
     assert.equal(isBareUrl({ rawText: "not", rawUrl: null }), false);
   });
 });
+
+describe("auto tags for pasted bookmarks and images", () => {
+  test("rules: kind, site and the user's own tags that the title mentions", async () => {
+    const { ruleTags } = await import("../server/services/autoTag");
+    assert.deepEqual(ruleTags({ kind: "bookmark", title: "React hooks rehberi", url: "https://www.youtube.com/watch?v=1" }, ["react", "go"]), ["yer-imi", "video", "react"]);
+    assert.deepEqual(ruleTags({ kind: "image", title: "x", fileName: "Ekran görüntüsü 2026.png" }), ["görsel", "ekran-görüntüsü"]);
+    assert.deepEqual(ruleTags({ kind: "bookmark", title: "Paper", url: "https://arxiv.org/abs/1.pdf" }), ["yer-imi", "akademik", "pdf"]);
+  });
+  test("model reply: tags normalized, area kept only if offered", async () => {
+    const { parseAutoTagReply, buildAutoTagPrompt } = await import("../server/services/autoTag");
+    const areas = [{ area_id: "area_1", path: "İş / Müşteriler" }];
+    assert.deepEqual(parseAutoTagReply('```json\n{"tags": ["#Yapay Zekâ", "ML", ""], "area_id": "area_1"}\n```', areas), { tags: ["yapay-zekâ", "ml"], area_id: "area_1" });
+    assert.deepEqual(parseAutoTagReply('{"tags": ["a"], "area_id": "area_x"}', areas), { tags: ["a"], area_id: null });
+    assert.equal(parseAutoTagReply("bilmiyorum", areas), null);
+    assert.match(buildAutoTagPrompt({ kind: "image", title: "t" }, ["iş"], areas).prompt, /area_1: İş \/ Müşteriler/);
+  });
+  test("image title: the file name, or a dated one for generic names", async () => {
+    const { imageTitle } = await import("../server/services/autoTag");
+    assert.equal(imageTitle("Toplantı tahtası.jpg"), "Toplantı tahtası");
+    assert.match(imageTitle("image.png"), /^Görsel · /);
+    assert.match(imageTitle("yapistirilan-2026-12-11-10-00-00.png"), /^Görsel · /);
+  });
+  test("area choices: paths, archived subtrees left out", async () => {
+    const { areaChoices } = await import("../server/services/autoTag");
+    const rows = [
+      { areaId: "a", parentId: null, name: "İş", archived: false },
+      { areaId: "b", parentId: "a", name: "Müşteriler", archived: false },
+      { areaId: "c", parentId: null, name: "Eski", archived: true },
+      { areaId: "d", parentId: "c", name: "Alt", archived: false },
+    ];
+    assert.deepEqual(areaChoices(rows).map((x) => x.path), ["İş", "İş / Müşteriler"]);
+  });
+});
