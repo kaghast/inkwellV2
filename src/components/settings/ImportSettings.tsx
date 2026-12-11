@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { AlertTriangle, Bookmark, CheckCircle2, FileText, FolderTree, HardDrive, Link2Off, Loader2, RefreshCw, Search, Tags, Upload } from "lucide-react";
+import { AlertTriangle, Bookmark, CheckCircle2, FileText, FolderTree, HardDrive, Laptop, Link2Off, Loader2, RefreshCw, Search, Tags, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { formatApiError } from "@/lib/api";
@@ -13,7 +13,9 @@ import {
   importJob,
   listRaindropBackups,
   previewRaindrop,
+  previewRaindropUpload,
   startRaindropImport,
+  startRaindropUploadImport,
   type DriveBackupFile,
   type DriveImportStatus,
   type ImportJob,
@@ -39,12 +41,14 @@ export default function ImportSettings() {
           Başka uygulamalardaki verilerini Inkwell'e taşı. İçe aktarılan her kayıt bir not olur; kaynağındaki hiçbir şey değişmez.
         </p>
       </div>
-      <RaindropFromDrive />
+      <RaindropImport />
     </div>
   );
 }
 
-function RaindropFromDrive() {
+const MAX_LOCAL_BYTES = 20 * 1024 * 1024;
+
+function RaindropImport() {
   const { activeSpaceId } = useWorkspace();
   const [searchParams, setSearchParams] = useSearchParams();
   const [status, setStatus] = useState<DriveImportStatus | null>(null);
@@ -54,6 +58,9 @@ function RaindropFromDrive() {
   const [listError, setListError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<DriveBackupFile | null>(null);
+  // A Raindrop export chosen from the computer (its text is sent as is)
+  const [local, setLocal] = useState<{ name: string; text: string } | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const [preview, setPreview] = useState<RaindropPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [foldersAsAreas, setFoldersAsAreas] = useState(true);
@@ -127,12 +134,42 @@ function RaindropFromDrive() {
   async function disconnect() {
     await disconnectDriveImport().catch((e) => toast.error(formatApiError(e)));
     setFiles(null);
-    setPicked(null);
-    setPreview(null);
+    if (picked) {
+      setPicked(null);
+      setPreview(null);
+    }
     refreshStatus();
   }
 
+  async function pickLocal(file: File | undefined | null) {
+    if (!file) return;
+    if (!/\.(csv|html?)$/i.test(file.name)) {
+      toast.error("Raindrop'un CSV ya da HTML dışa aktarım dosyasını seç");
+      return;
+    }
+    if (file.size > MAX_LOCAL_BYTES) {
+      toast.error("Dosya çok büyük (en fazla 20 MB)");
+      return;
+    }
+    setPicked(null);
+    setPreview(null);
+    setJob(null);
+    setPreviewing(true);
+    try {
+      const text = await file.text();
+      const p = await previewRaindropUpload(file.name, text);
+      setLocal({ name: file.name, text });
+      setPreview(p);
+    } catch (e) {
+      toast.error(formatApiError(e));
+      setLocal(null);
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
   async function pick(f: DriveBackupFile) {
+    setLocal(null);
     setPicked(f);
     setPreview(null);
     setJob(null);
@@ -148,10 +185,11 @@ function RaindropFromDrive() {
   }
 
   async function start() {
-    if (!picked) return;
+    if (!picked && !local) return;
     setStarting(true);
+    const opts = { folders_as_areas: foldersAsAreas, skip_duplicates: skipDuplicates, space_id: activeSpaceId || null };
     try {
-      setJob(await startRaindropImport(picked.id, { folders_as_areas: foldersAsAreas, skip_duplicates: skipDuplicates, space_id: activeSpaceId || null }));
+      setJob(local ? await startRaindropUploadImport(local.name, local.text, opts) : await startRaindropImport(picked!.id, opts));
     } catch (e) {
       toast.error(formatApiError(e));
     } finally {
@@ -168,13 +206,56 @@ function RaindropFromDrive() {
           <Bookmark className="w-4.5 h-4.5 text-sky-500" />
         </div>
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold">Raindrop.io yedeği · Google Drive</h3>
+          <h3 className="text-sm font-semibold">Raindrop.io</h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Raindrop'un Google Drive'a aldığı yedeği (CSV ya da HTML) seç. Her yer imi bir "Makale / Web" notu olur: başlığı yer iminin
-            başlığı, bağlantısı önizleme kartı; notu, alıntısı ve vurguları içeriğe, etiketleri #etiket olarak eklenir.
+            Raindrop dışa aktarımını (CSV ya da HTML) bilgisayarından ya da Google Drive'daki yedekten seç. Her yer imi bir "Makale / Web" notu
+            olur: başlığı yer iminin başlığı, bağlantısı önizleme kartı; notu, alıntısı ve vurguları içeriğe, etiketleri #etiket olarak eklenir.
           </p>
         </div>
       </div>
+
+      {/* From the computer */}
+      <div className="space-y-2">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+          <Laptop className="w-3.5 h-3.5" /> Bilgisayardan
+        </h4>
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            pickLocal(e.dataTransfer.files?.[0]);
+          }}
+          className={`flex flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed px-4 py-5 text-center cursor-pointer transition-colors ${
+            dragOver ? "border-primary bg-primary/10" : local ? "border-primary/50 bg-primary/5" : "border-border hover:border-primary/60 bg-muted/20"
+          }`}
+          data-testid="import-local-drop"
+        >
+          <Upload className="w-5 h-5 text-muted-foreground" />
+          <span className="text-xs font-medium">{local ? local.name : "Raindrop dışa aktarım dosyasını seç ya da buraya sürükle"}</span>
+          <span className="text-[11px] text-muted-foreground">CSV ya da HTML · en fazla 20 MB · Raindrop › Ayarlar › Dışa aktar</span>
+          <input
+            type="file"
+            accept=".csv,.html,.htm,text/csv,text/html"
+            className="hidden"
+            disabled={previewing || job?.status === "running"}
+            onChange={(e) => {
+              pickLocal(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+            data-testid="import-local-input"
+          />
+        </label>
+      </div>
+
+      {/* From Google Drive */}
+      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 pt-1">
+        <HardDrive className="w-3.5 h-3.5" /> Google Drive'dan
+      </h4>
 
       {status === null ? (
         <div className="text-xs text-muted-foreground flex items-center gap-2">
@@ -260,88 +341,89 @@ function RaindropFromDrive() {
             )}
           </div>
 
-          {previewing && (
-            <div className="text-xs text-muted-foreground flex items-center gap-2">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Yedek okunuyor…
-            </div>
-          )}
-
-          {/* Preview and options */}
-          {preview && picked && (
-            <div className="rounded-lg border border-border bg-background/60 p-3 space-y-3" data-testid="import-raindrop-preview">
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <Stat icon={Bookmark} value={preview.summary.bookmarks} label="yer imi" />
-                <Stat icon={FolderTree} value={preview.summary.folders.length} label="klasör" />
-                <Stat icon={Tags} value={preview.summary.tags.length} label="etiket" />
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                {preview.file_name} · {fmtDate(preview.summary.oldest)} – {fmtDate(preview.summary.newest)}
-              </p>
-              <ul className="space-y-1">
-                {preview.sample.map((s, i) => (
-                  <li key={i} className="text-xs truncate">
-                    <span className="font-medium">{s.title}</span>
-                    {s.folder && <span className="text-muted-foreground"> · {s.folder}</span>}
-                    {s.tags.length > 0 && <span className="text-sky-600 dark:text-sky-400"> {s.tags.map((t) => `#${t}`).join(" ")}</span>}
-                  </li>
-                ))}
-                {preview.summary.bookmarks > preview.sample.length && (
-                  <li className="text-[11px] text-muted-foreground">ve {preview.summary.bookmarks - preview.sample.length} yer imi daha…</li>
-                )}
-              </ul>
-
-              <div className="space-y-1.5 border-t border-border/60 pt-3">
-                <label className="flex items-start gap-2 text-xs cursor-pointer">
-                  <input type="checkbox" className="mt-0.5" checked={foldersAsAreas} onChange={(e) => setFoldersAsAreas(e.target.checked)} data-testid="import-folders-as-areas" />
-                  <span>
-                    Raindrop klasörlerini <b>alan</b> olarak ekle <span className="text-muted-foreground">(aynı adda alan varsa onu kullanır; alt klasörler alt alan olur)</span>
-                  </span>
-                </label>
-                <label className="flex items-start gap-2 text-xs cursor-pointer">
-                  <input type="checkbox" className="mt-0.5" checked={skipDuplicates} onChange={(e) => setSkipDuplicates(e.target.checked)} data-testid="import-skip-duplicates" />
-                  <span>
-                    Notlarında zaten olan bağlantıları atla <span className="text-muted-foreground">(yedeği tekrar içe aktarınca yalnız yeniler eklenir)</span>
-                  </span>
-                </label>
-              </div>
-
-              {!job && (
-                <Button size="sm" onClick={start} disabled={starting} data-testid="import-raindrop-start">
-                  {starting ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 mr-1.5" />}
-                  {preview.summary.bookmarks} yer imini içe aktar
-                </Button>
-              )}
-            </div>
-          )}
-
-          {/* Progress and result */}
-          {job && (
-            <div className="rounded-lg border border-border p-3 space-y-2" data-testid="import-raindrop-job">
-              <div className="flex items-center gap-2 text-xs font-medium">
-                {job.status === "running" ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
-                ) : job.status === "done" ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <AlertTriangle className="w-3.5 h-3.5 text-destructive" />
-                )}
-                {job.status === "running" ? `İçe aktarılıyor… ${done} / ${job.total}` : job.status === "done" ? "İçe aktarma tamamlandı" : "İçe aktarma başarısız"}
-              </div>
-              <Progress value={job.total ? (done / job.total) * 100 : 0} className="h-1.5" />
-              <p className="text-xs text-muted-foreground" data-testid="import-raindrop-result">
-                {job.created} not eklendi · {job.skipped} zaten vardı, atlandı
-                {job.failed > 0 ? ` · ${job.failed} eklenemedi` : ""}
-                {job.areas_created > 0 ? ` · ${job.areas_created} yeni alan` : ""}
-              </p>
-              {job.error && <p className="text-xs text-destructive">{job.error}</p>}
-              {job.status !== "running" && job.created > 0 && (
-                <Link to="/all-notes" className="text-xs text-primary hover:underline">
-                  Notlara git
-                </Link>
-              )}
-            </div>
-          )}
         </>
+      )}
+
+      {previewing && (
+        <div className="text-xs text-muted-foreground flex items-center gap-2">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Yedek okunuyor…
+        </div>
+      )}
+
+      {/* Preview and options */}
+      {preview && (picked || local) && (
+        <div className="rounded-lg border border-border bg-background/60 p-3 space-y-3" data-testid="import-raindrop-preview">
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <Stat icon={Bookmark} value={preview.summary.bookmarks} label="yer imi" />
+            <Stat icon={FolderTree} value={preview.summary.folders.length} label="klasör" />
+            <Stat icon={Tags} value={preview.summary.tags.length} label="etiket" />
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            {preview.file_name} · {fmtDate(preview.summary.oldest)} – {fmtDate(preview.summary.newest)}
+          </p>
+          <ul className="space-y-1">
+            {preview.sample.map((s, i) => (
+              <li key={i} className="text-xs truncate">
+                <span className="font-medium">{s.title}</span>
+                {s.folder && <span className="text-muted-foreground"> · {s.folder}</span>}
+                {s.tags.length > 0 && <span className="text-sky-600 dark:text-sky-400"> {s.tags.map((t) => `#${t}`).join(" ")}</span>}
+              </li>
+            ))}
+            {preview.summary.bookmarks > preview.sample.length && (
+              <li className="text-[11px] text-muted-foreground">ve {preview.summary.bookmarks - preview.sample.length} yer imi daha…</li>
+            )}
+          </ul>
+
+          <div className="space-y-1.5 border-t border-border/60 pt-3">
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <input type="checkbox" className="mt-0.5" checked={foldersAsAreas} onChange={(e) => setFoldersAsAreas(e.target.checked)} data-testid="import-folders-as-areas" />
+              <span>
+                Raindrop klasörlerini <b>alan</b> olarak ekle <span className="text-muted-foreground">(aynı adda alan varsa onu kullanır; alt klasörler alt alan olur)</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <input type="checkbox" className="mt-0.5" checked={skipDuplicates} onChange={(e) => setSkipDuplicates(e.target.checked)} data-testid="import-skip-duplicates" />
+              <span>
+                Notlarında zaten olan bağlantıları atla <span className="text-muted-foreground">(yedeği tekrar içe aktarınca yalnız yeniler eklenir)</span>
+              </span>
+            </label>
+          </div>
+
+          {!job && (
+            <Button size="sm" onClick={start} disabled={starting} data-testid="import-raindrop-start">
+              {starting ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 mr-1.5" />}
+              {preview.summary.bookmarks} yer imini içe aktar
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Progress and result */}
+      {job && (
+        <div className="rounded-lg border border-border p-3 space-y-2" data-testid="import-raindrop-job">
+          <div className="flex items-center gap-2 text-xs font-medium">
+            {job.status === "running" ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+            ) : job.status === "done" ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 text-destructive" />
+            )}
+            {job.status === "running" ? `İçe aktarılıyor… ${done} / ${job.total}` : job.status === "done" ? "İçe aktarma tamamlandı" : "İçe aktarma başarısız"}
+          </div>
+          <Progress value={job.total ? (done / job.total) * 100 : 0} className="h-1.5" />
+          <p className="text-xs text-muted-foreground" data-testid="import-raindrop-result">
+            {job.created} not eklendi · {job.skipped} zaten vardı, atlandı
+            {job.failed > 0 ? ` · ${job.failed} eklenemedi` : ""}
+            {job.areas_created > 0 ? ` · ${job.areas_created} yeni alan` : ""}
+          </p>
+          {job.error && <p className="text-xs text-destructive">{job.error}</p>}
+          {job.status !== "running" && job.created > 0 && (
+            <Link to="/all-notes" className="text-xs text-primary hover:underline">
+              Notlara git
+            </Link>
+          )}
+        </div>
       )}
     </section>
   );

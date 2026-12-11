@@ -94,3 +94,10 @@ export const startRaindropImport = (fileId: string, opts: { folders_as_areas: bo
   api.post<ImportJob>("/import/raindrop", { file_id: fileId, ...opts }).then((r) => r.data);
 
 export const importJob = (jobId: string) => api.get<ImportJob>(`/import/jobs/${jobId}`).then((r) => r.data);
+
+// A Raindrop export from the user's computer (CSV or HTML), sent as text
+export const previewRaindropUpload = (fileName: string, text: string) =>
+  api.post<RaindropPreview>("/import/raindrop/upload/preview", { file_name: fileName, text }).then((r) => r.data);
+
+export const startRaindropUploadImport = (fileName: string, text: string, opts: { folders_as_areas: boolean; skip_duplicates: boolean; space_id?: string | null }) =>
+  api.post<ImportJob>("/import/raindrop/upload", { file_name: fileName, text, ...opts }).then((r) => r.data);

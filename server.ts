@@ -1824,6 +1824,42 @@ api.post("/import/raindrop", authMiddleware, async (req: AuthRequest, res: Respo
   }
 });
 
+// The same import from a Raindrop export on the user's computer: the browser sends the file's text
+function uploadedBackup(body: any): { name: string; text: string } {
+  const text = typeof body?.text === "string" ? body.text : "";
+  const name = typeof body?.file_name === "string" ? body.file_name.slice(0, 200) : "raindrop";
+  if (!text.trim()) throw new AccessError(400, "Dosya boş");
+  if (Buffer.byteLength(text, "utf8") > RAINDROP_MAX_BYTES) throw new AccessError(413, "Dosya çok büyük (en fazla 25 MB)");
+  if (!/\.(csv|html?)$/i.test(name)) throw new AccessError(400, "Yalnız Raindrop'un CSV ya da HTML dışa aktarımı içe aktarılabilir");
+  return { name, text };
+}
+
+api.post("/import/raindrop/upload/preview", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const { name, text } = uploadedBackup(req.body);
+    const items = parseBackupOr400(text, name);
+    res.json({ file_name: name, summary: summarizeRaindrop(items), sample: items.slice(0, 5).map((b) => ({ title: b.title, url: b.url, folder: b.folder.join(" / "), tags: b.tags })) });
+  } catch (err: any) {
+    driveImportError(res, err, "dosya okunamadı");
+  }
+});
+
+api.post("/import/raindrop/upload", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const { name, text } = uploadedBackup(req.body);
+    const items = parseBackupOr400(text, name);
+    res.json(
+      startRaindropImport(req.user!.userId, name, items, {
+        folders_as_areas: req.body?.folders_as_areas !== false,
+        skip_duplicates: req.body?.skip_duplicates !== false,
+        space_id: typeof req.body?.space_id === "string" ? req.body.space_id : null,
+      })
+    );
+  } catch (err: any) {
+    driveImportError(res, err, "içe aktarma başlatılamadı");
+  }
+});
+
 api.get("/import/jobs/:id", authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     res.json(getImportJob(req.user!.userId, req.params.id));
