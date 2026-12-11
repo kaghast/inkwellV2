@@ -552,6 +552,18 @@ function matchEmbedUrl(url: string): { service: string; embedUrl: string; kind: 
   return null;
 }
 
+/** The link of a paragraph that holds nothing but one titled http(s) link. */
+function soleLink(rt: unknown): { url: string; title: string } | null {
+  if (Array.isArray(rt)) {
+    const segs = rt.filter((x: any) => String(x?.text ?? "").trim() !== "");
+    const href = segs[0]?.marks?.link?.href;
+    if (segs.length !== 1 || typeof href !== "string" || !/^https?:\/\//i.test(href)) return null;
+    return { url: href, title: String(segs[0].text).trim() };
+  }
+  const m = String(rt || "").trim().match(/^<a\s+href="(https?:\/\/[^"\s]+)"[^>]*>([^<]*)<\/a>$/i);
+  return m ? { url: m[1].replace(/&amp;/g, "&"), title: m[2].trim() } : null;
+}
+
 function postProcessBlocks(
   rawBlocks: OutputBlockData[],
   specials: Map<string, OutputBlockData>
@@ -563,6 +575,13 @@ function postProcessBlocks(
       const plain = richTextToPlain((b.data as any)?.text).trim();
       if (specials.has(plain)) {
         result.push(specials.get(plain)!);
+        continue;
+      }
+      // A paragraph that is only a titled link ([Title](url)) is a bookmark too, so a
+      // bookmark saved with its page title comes back as a bookmark.
+      const lone = soleLink((b.data as any)?.text);
+      if (lone && !matchEmbedUrl(lone.url)) {
+        result.push({ id: b.id || blokBlockId("bmk"), type: "bookmark", data: lone.title && lone.title !== lone.url ? lone : { url: lone.url } });
         continue;
       }
       // 2. Upgrade standalone embed URLs (YouTube, Vimeo, Loom, Spotify) into official Blok Embed blocks
@@ -581,6 +600,9 @@ function postProcessBlocks(
           });
           continue;
         }
+        // Any other link on its own line is a bookmark (shown as a preview card)
+        result.push({ id: b.id || blokBlockId("bmk"), type: "bookmark", data: { url: plain } });
+        continue;
       }
     }
     // 3. Convert any leftover code block with language reminder/timeslot/drawing/mindmap

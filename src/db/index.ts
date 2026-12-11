@@ -95,6 +95,7 @@ export async function initDatabaseSchema() {
       name TEXT NOT NULL,
       type TEXT NOT NULL,
       color TEXT,
+      order_index DOUBLE PRECISION NOT NULL DEFAULT 0,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     );

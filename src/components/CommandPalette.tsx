@@ -5,12 +5,13 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { toast } from "sonner";
 import {
   Search, Feather, FilePlus2, CheckSquare, Sun, LayoutTemplate, Home, Inbox, FileText, Network, Share2, MapPin,
-  CalendarRange, Calendar, Kanban, Layers, Settings, Boxes, Clock, X, CornerDownLeft, Sparkles,
+  CalendarRange, Calendar, Kanban, Layers, Settings, Boxes, Clock, X, CornerDownLeft, Sparkles, Loader2,
 } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { formatApiError } from "@/lib/api";
-import { notifyInboxChanged, objectPath, wsApi, type SearchResult } from "@/lib/workspaceApi";
+import { notifyInboxChanged, notifyJournalChanged, objectPath, wsApi, type SearchResult } from "@/lib/workspaceApi";
 import TypeIcon from "@/components/TypeIcon";
+import { uploadFile } from "@/lib/uploads";
 
 const RECENT_KEY = "inkwell_recent_searches";
 
@@ -50,6 +51,46 @@ export default function CommandPalette() {
   const [loading, setLoading] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const seq = useRef(0);
+  const [autoSaving, setAutoSaving] = useState<string | null>(null);
+
+  /**
+   * Pasting a bookmark (a lone link) or an image makes a note at once: titled
+   * after the page or the image file, tagged (by AI when set up, which also
+   * picks an area; otherwise by rules).
+   */
+  async function onPaste(e: React.ClipboardEvent<HTMLInputElement>) {
+    if (mode === "task" || autoSaving) return;
+    const image = Array.from(e.clipboardData.files || []).find((f) => f.type.startsWith("image/"));
+    const text = (e.clipboardData.getData("text/plain") || "").trim();
+    const url = !image && /^https?:\/\/\S+$/i.test(text) ? text : null;
+    if (!image && !url) return;
+    e.preventDefault();
+    setAutoSaving(image ? "Görsel not olarak kaydediliyor…" : "Yer imi not olarak kaydediliyor…");
+    try {
+      let fileId: string | undefined;
+      if (image) {
+        const named =
+          !image.name || /^image\.\w+$/i.test(image.name)
+            ? new File([image], `yapistirilan-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.${(image.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: image.type })
+            : image;
+        fileId = (await uploadFile(named)).file_id;
+      }
+      const r = await wsApi.capture({ text: url || undefined, file_id: fileId, source: "palette", mode: "auto", space_id: activeSpaceId || undefined });
+      closePalette();
+      notifyInboxChanged();
+      notifyJournalChanged();
+      refreshSpaces();
+      const tags = (r.tags || []).map((t) => `#${t}`).join(" ");
+      toast.success(`Not oluşturuldu: ${r.title || "Adsız"}`, {
+        description: [tags, r.area_id ? "Alan atandı" : ""].filter(Boolean).join(" · ") || undefined,
+        action: { label: "Aç", onClick: () => navigate(objectPath({ slug: r.slug, note_id: r.object_id })) },
+      });
+    } catch (err) {
+      toast.error(formatApiError(err));
+    } finally {
+      setAutoSaving(null);
+    }
+  }
 
   useEffect(() => {
     if (paletteOpen) {
@@ -196,9 +237,11 @@ export default function CommandPalette() {
               <Command.Input
                 value={q}
                 onValueChange={setQ}
+                onPaste={onPaste}
+                disabled={!!autoSaving}
                 autoFocus
                 placeholder={
-                  mode === "task" ? "Görev başlığı yaz, Enter ile oluştur" : mode === "search" ? "Nesnelerde ara…" : "Ara, git veya bir komut çalıştır (> yalnız komutlar)"
+                  mode === "task" ? "Görev başlığı yaz, Enter ile oluştur" : mode === "search" ? "Nesnelerde ara…" : "Ara, git, komut çalıştır — bağlantı ya da görsel yapıştır: not olur"
                 }
                 className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                 data-testid="palette-input"
@@ -209,6 +252,11 @@ export default function CommandPalette() {
                 </button>
               )}
             </div>
+            {autoSaving && (
+              <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm text-muted-foreground" data-testid="palette-auto-saving">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" /> {autoSaving}
+              </div>
+            )}
             <Command.List className="max-h-[60vh] overflow-y-auto p-1.5">
               {mode === "task" ? (
                 <Command.Group heading="Görev" className={groupCls}>

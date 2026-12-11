@@ -59,6 +59,22 @@ import OutlineViewer from "@/components/outline/OutlineViewer";
 import OutlineEditor from "@/components/outline/OutlineEditor";
 import { toast } from "sonner";
 
+// Bookmarks that arrive with only an address (a link pasted on its own line, a
+// captured bookmark) fetch their title, description and image once, so the
+// editor shows the same preview card as the note view.
+const bookmarkFetched = new Set<string>();
+class PreviewBookmark extends (Bookmark as any) {
+  constructor(opts: any) {
+    super(opts);
+    const d = opts?.data || {};
+    const url = typeof d.url === "string" ? d.url : "";
+    if (url && !opts?.readOnly && !d.image && !d.description && !bookmarkFetched.has(url)) {
+      bookmarkFetched.add(url);
+      (this as any).refetchOnRender = true;
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Custom Inkwell React Blocks (native Notion-like Blok blocks)
 // ---------------------------------------------------------------------------
@@ -590,7 +606,7 @@ export function createInkwellBlokTools(): NonNullable<BlokConfig["tools"]> {
     },
     embed: Embed as any,
     bookmark: {
-      class: Bookmark as any,
+      class: PreviewBookmark as any,
       config: {
         endpoint: `${API}/blok/bookmark-meta`,
         headers: async () => getAuthHeaders(),

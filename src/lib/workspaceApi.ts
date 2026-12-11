@@ -26,7 +26,7 @@ export interface CaptureSuggestion {
 export interface Capture {
   capture_id: string;
   status: CaptureStatus;
-  resolution: "accepted" | "saved_raw" | "rejected" | "logged" | null;
+  resolution: "accepted" | "saved_raw" | "rejected" | "logged" | "auto" | null;
   source: string;
   raw_text: string;
   raw_url: string | null;
@@ -189,8 +189,10 @@ export const notifyInboxChanged = () => window.dispatchEvent(new Event(INBOX_CHA
 export const objectPath = (o: { slug?: string | null; note_id?: string; id?: string }) => `/note/${o.slug || o.note_id || o.id}`;
 
 export const wsApi = {
-  capture: (body: { text?: string; url?: string; file_id?: string; source?: string; mode?: "inbox" | "direct"; type_id?: string; space_id?: string | null; captured_on?: string }) =>
-    api.post("/capture", body).then((r) => r.data as { capture?: Capture; object_id?: string; slug?: string }),
+  capture: (body: { text?: string; url?: string; file_id?: string; source?: string; mode?: "inbox" | "direct" | "auto"; type_id?: string; space_id?: string | null; captured_on?: string }) =>
+    api.post("/capture", body).then(
+      (r) => r.data as { capture?: Capture; object_id?: string; slug?: string; title?: string; tags?: string[]; area_id?: string | null; tagger?: string }
+    ),
   inbox: (scope: "open" | "processed" | "all" = "open") =>
     api.get("/inbox", { params: { scope } }).then((r) => r.data as { items: Capture[]; counts: InboxCounts }),
   inboxCounts: () => api.get("/inbox/counts").then((r) => r.data as InboxCounts),

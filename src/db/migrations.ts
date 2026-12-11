@@ -391,6 +391,11 @@ const DDL_STEPS: Array<{ id: string; statements: string[] }> = [
       `ALTER TABLE areas ADD COLUMN IF NOT EXISTS space_id TEXT`,
     ],
   },
+  {
+    // Sidebar groups keep the order the user drags them into
+    id: "2026_12_11_016_item_group_order",
+    statements: [`ALTER TABLE item_groups ADD COLUMN IF NOT EXISTS order_index DOUBLE PRECISION NOT NULL DEFAULT 0`],
+  },
 ];
 
 function lit(value: string): string {

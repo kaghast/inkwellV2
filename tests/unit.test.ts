@@ -1385,3 +1385,93 @@ describe('nearest saved location', async () => {
     assert.ok(Math.abs(distanceMeters(pins[0], pins[2]) - 351000) < 5000);
   });
 });
+
+describe("bookmarks", () => {
+  test("a link on its own line becomes a bookmark block; a titled link keeps its title", async () => {
+    const { markdownToBlokDataSync, blokToMarkdown, serializeBlokContent } = await import("../src/lib/blokContent");
+    const doc = markdownToBlokDataSync("https://example.com/a\n\nmetin\n\n[Başlık](https://example.com/b)\n\nhttps://youtu.be/dQw4w9WgXcQ");
+    const types = doc.blocks.map((b: any) => b.type);
+    assert.deepEqual(types, ["bookmark", "paragraph", "bookmark", "embed"]);
+    assert.deepEqual(doc.blocks[2].data, { url: "https://example.com/b", title: "Başlık" });
+    // Round trip keeps the same markdown
+    assert.equal(blokToMarkdown(serializeBlokContent(doc)).trim(), "https://example.com/a\n\nmetin\n\n[Başlık](https://example.com/b)\n\nhttps://youtu.be/dQw4w9WgXcQ");
+  });
+  test("a capture that is only a link is a bookmark", async () => {
+    const { isBareUrl } = await import("../server/services/captureContent");
+    assert.equal(isBareUrl({ rawText: "https://x.test/a", rawUrl: "https://x.test/a" }), true);
+    assert.equal(isBareUrl({ rawText: "", rawUrl: "https://x.test/a" }), true);
+    assert.equal(isBareUrl({ rawText: "oku: https://x.test/a", rawUrl: "https://x.test/a" }), false);
+    assert.equal(isBareUrl({ rawText: "not", rawUrl: null }), false);
+  });
+});
+
+describe("auto tags for pasted bookmarks and images", () => {
+  test("rules: kind, site and the user's own tags that the title mentions", async () => {
+    const { ruleTags } = await import("../server/services/autoTag");
+    assert.deepEqual(ruleTags({ kind: "bookmark", title: "React hooks rehberi", url: "https://www.youtube.com/watch?v=1" }, ["react", "go"]), ["yer-imi", "video", "react"]);
+    assert.deepEqual(ruleTags({ kind: "image", title: "x", fileName: "Ekran görüntüsü 2026.png" }), ["görsel", "ekran-görüntüsü"]);
+    assert.deepEqual(ruleTags({ kind: "bookmark", title: "Paper", url: "https://arxiv.org/abs/1.pdf" }), ["yer-imi", "akademik", "pdf"]);
+  });
+  test("model reply: tags normalized, area kept only if offered", async () => {
+    const { parseAutoTagReply, buildAutoTagPrompt } = await import("../server/services/autoTag");
+    const areas = [{ area_id: "area_1", path: "İş / Müşteriler" }];
+    assert.deepEqual(parseAutoTagReply('```json\n{"tags": ["#Yapay Zekâ", "ML", ""], "area_id": "area_1"}\n```', areas), { tags: ["yapay-zekâ", "ml"], area_id: "area_1" });
+    assert.deepEqual(parseAutoTagReply('{"tags": ["a"], "area_id": "area_x"}', areas), { tags: ["a"], area_id: null });
+    assert.equal(parseAutoTagReply("bilmiyorum", areas), null);
+    assert.match(buildAutoTagPrompt({ kind: "image", title: "t" }, ["iş"], areas).prompt, /area_1: İş \/ Müşteriler/);
+  });
+  test("image title: the file name, or a dated one for generic names", async () => {
+    const { imageTitle } = await import("../server/services/autoTag");
+    assert.equal(imageTitle("Toplantı tahtası.jpg"), "Toplantı tahtası");
+    assert.match(imageTitle("image.png"), /^Görsel · /);
+    assert.match(imageTitle("yapistirilan-2026-12-11-10-00-00.png"), /^Görsel · /);
+  });
+  test("area choices: paths, archived subtrees left out", async () => {
+    const { areaChoices } = await import("../server/services/autoTag");
+    const rows = [
+      { areaId: "a", parentId: null, name: "İş", archived: false },
+      { areaId: "b", parentId: "a", name: "Müşteriler", archived: false },
+      { areaId: "c", parentId: null, name: "Eski", archived: true },
+      { areaId: "d", parentId: "c", name: "Alt", archived: false },
+    ];
+    assert.deepEqual(areaChoices(rows).map((x) => x.path), ["İş", "İş / Müşteriler"]);
+  });
+});
+
+describe("Raindrop backup import", () => {
+  test("CSV: quoted fields, folder path, tags, highlights, Unsorted, invalid links dropped", async () => {
+    const { parseRaindropBackup } = await import("../server/services/raindrop");
+    const csv = 'id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite\n' +
+      '1,"Başlık, virgüllü","Not ""alıntı""",Özet,https://example.com/a,İş/Okuma,"yapay zeka, ml",2024-01-02T10:00:00.000Z,,"Highlight: bir\nHighlight: iki",true\n' +
+      "2,Boş,,,https://b.test/,Unsorted,,,,,false\n3,Kötü,,,javascript:alert(1),,,,,,\n";
+    const items = parseRaindropBackup(csv, "backup.csv");
+    assert.equal(items.length, 2);
+    assert.equal(items[0].title, "Başlık, virgüllü");
+    assert.equal(items[0].note, 'Not "alıntı"');
+    assert.deepEqual(items[0].folder, ["İş", "Okuma"]);
+    assert.deepEqual(items[0].tags, ["yapay zeka", "ml"]);
+    assert.deepEqual(items[0].highlights, ["bir", "iki"]);
+    assert.equal(items[0].favorite, true);
+    assert.deepEqual(items[1].folder, []);
+  });
+  test("HTML: nested folders, ADD_DATE, TAGS and the <DD> note", async () => {
+    const { parseRaindropBackup } = await import("../server/services/raindrop");
+    const html = '<!DOCTYPE NETSCAPE-Bookmark-file-1><H1>B</H1><DL><p><DT><H3>Menu</H3><DL><p>' +
+      '<DT><A HREF="https://x.test/1" ADD_DATE="1700000000" TAGS="a,b">Bir &amp; iki</A><DD>Açıklama' +
+      '<DT><H3>Alt</H3><DL><p><DT><A HREF="https://x.test/2">İki</A></DL><p></DL><p><DT><A HREF="https://x.test/3">Kök</A></DL><p>';
+    const items = parseRaindropBackup(html, "Raindrop.io.html");
+    assert.deepEqual(items.map((b) => [b.title, b.folder.join("/")]), [["Bir & iki", "Menu"], ["İki", "Menu/Alt"], ["Kök", ""]]);
+    assert.deepEqual(items[0].tags, ["a", "b"]);
+    assert.equal(items[0].note, "Açıklama");
+    assert.equal(items[0].created, "2023-11-14T22:13:20.000Z");
+  });
+  test("note content: link first (bookmark card), note, excerpt, highlights, #tags", async () => {
+    const { raindropNoteContent } = await import("../server/services/raindrop");
+    const md = raindropNoteContent({ id: "1", url: "https://e.test/", title: "T", note: "Not", excerpt: "Özet", folder: [], tags: ["Yapay Zeka"], created: null, cover: null, highlights: ["vurgu"], favorite: false }, ["favori"]);
+    assert.equal(md, "https://e.test/\n\nNot\n\n> Özet\n\n## Vurgular\n\n> vurgu\n\n#yapay-zeka #favori");
+  });
+  test("a CSV without a url column is refused", async () => {
+    const { parseRaindropBackup } = await import("../server/services/raindrop");
+    assert.throws(() => parseRaindropBackup("a,b\n1,2", "x.csv"), /Raindrop/);
+  });
+});

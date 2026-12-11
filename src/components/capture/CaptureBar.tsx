@@ -75,7 +75,7 @@ export default function CaptureBar() {
       } else {
         toast.success("Gelen kutusuna eklendi", {
           description: "Arka planda işleniyor; hazır olunca inceleyebilirsin.",
-          action: { label: "Gelen kutusu", onClick: () => navigate("/inbox") },
+          action: { label: "Bugün'de gör", onClick: () => navigate("/") },
         });
       }
     } catch (err: any) {
@@ -99,12 +99,29 @@ export default function CaptureBar() {
     const pasted = Array.from(e.clipboardData.files || []);
     if (pasted.length > 0) {
       e.preventDefault();
-      setFile(pasted[0]);
+      const f = pasted[0];
+      const named =
+        f.type.startsWith("image/") && (!f.name || /^image\.\w+$/i.test(f.name))
+          ? new File([f], `yapistirilan-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type })
+          : f;
+      setFile(named);
       setOpen(true);
     }
   };
 
   const preview = text.trim().split("\n")[0];
+
+  // A pasted or attached image is shown right away
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file || !file.type.startsWith("image/")) {
+      setImageUrl(null);
+      return;
+    }
+    const u = URL.createObjectURL(file);
+    setImageUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
 
   return (
     <>
@@ -158,6 +175,11 @@ export default function CaptureBar() {
               />
             </div>
 
+            {imageUrl && (
+              <div className="mt-2 flex justify-center rounded-md bg-muted/40 p-2" data-testid="capture-image-preview">
+                <img src={imageUrl} alt={file?.name || "Yapıştırılan görsel"} className="max-h-64 max-w-full rounded object-contain" />
+              </div>
+            )}
             {file && (
               <div className="mt-2 flex items-center gap-2 rounded-md bg-muted/60 px-2 py-1 text-xs">
                 <Paperclip className="w-3.5 h-3.5" aria-hidden />

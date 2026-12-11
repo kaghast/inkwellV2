@@ -43,6 +43,13 @@ export const mockProvider: AiProvider = {
 };
 
 function mockAnswer(prompt: string, json?: boolean): string {
+  // Auto tags: a fixed tag plus the title's first word, and the first area offered
+  if (prompt.startsWith("### OTOMATIK_ETIKET")) {
+    const title = prompt.match(/^Başlık: (.*)$/m)?.[1] || "";
+    const area = prompt.match(/^- (area_[a-z0-9]+):/im)?.[1] || null;
+    const word = title.split(/\s+/).find((w) => w.length > 2) || "";
+    return JSON.stringify({ tags: ["model-etiketi", word], area_id: area });
+  }
   const sources = Array.from(prompt.matchAll(/^\[(\d+)\] ([^\n]+)\n([^\n]*)/gm));
   if (json) return JSON.stringify({ items: sources.slice(0, 3).map((m) => m[2]) });
   if (sources.length === 0) return "Notlarında bununla ilgili bir bilgi bulamadım.";

@@ -107,8 +107,8 @@ export default function AppMenubar({
   type NavItem = { label: string; path: string; icon: any; testId: string; badge?: number; match?: (p: string) => boolean };
   const needsReview = inbox?.needs_review || 0;
   const primaryNav: NavItem[] = [
-    { label: "Gelen kutusu", path: "/inbox", icon: InboxIcon, testId: "nav-inbox", badge: needsReview },
-    { label: "Bugün", path: "/", icon: Sun, testId: "nav-today", match: (p) => p === "/" || p === "/home" || p.startsWith("/today") },
+    // The Inbox lives inside Today now; its badge shows on Bugün
+    { label: "Bugün", path: "/", icon: Sun, testId: "nav-today", badge: needsReview, match: (p) => p === "/" || p === "/home" || p.startsWith("/today") || p.startsWith("/inbox") },
     { label: "Bilgi · Bütün notlar", path: "/all-notes", icon: FileText, testId: "nav-all-notes", match: (p) => p === "/all-notes" || p === "/notes" },
     { label: "Raporlar", path: "/reports", icon: BarChart3, testId: "nav-reports", match: (p) => p.startsWith("/reports") },
   ];

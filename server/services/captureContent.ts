@@ -31,3 +31,10 @@ export function buildCaptureContent(
   return content;
 }
 
+
+/** True when the capture is just a link (a bookmark), with no text of its own. */
+export function isBareUrl(cap: { rawText: string; rawUrl: string | null }): boolean {
+  if (!cap.rawUrl) return false;
+  const t = (cap.rawText || "").trim();
+  return !t || t === cap.rawUrl;
+}

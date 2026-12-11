@@ -7,7 +7,7 @@ import { handle, parse, rateLimit, uid, isoDay, id } from "../lib/http";
 import { todayIso } from "../services/notesCore";
 import {
   createCapture, startCaptureProcessing, listInbox, inboxCounts, acceptCapture, saveCaptureRaw,
-  rejectCapture, retryCapture, serializeCapture, logCapture,
+  rejectCapture, retryCapture, serializeCapture, logCapture, autoSaveCapture,
 } from "../services/capture";
 import {
   listRelationTypes, createRelationType, createRelation, deleteRelation, acceptRelation, relationsForObject,
@@ -57,7 +57,8 @@ export function createWorkspaceRouter(auth: RequestHandler) {
     space_id: id.optional().nullable(),
     captured_on: isoDay.optional().nullable(),
     // direct = save immediately as an object without AI (still recorded as a capture)
-    mode: z.enum(["inbox", "direct"]).optional(),
+    // auto = a pasted bookmark or image becomes a tagged note at once
+    mode: z.enum(["inbox", "direct", "auto"]).optional(),
     type_id: id.optional().nullable(),
   });
 
@@ -67,6 +68,7 @@ export function createWorkspaceRouter(auth: RequestHandler) {
     handle(async (req) => {
       const body = parse(captureBody, req.body);
       const cap = await createCapture(uid(req), body);
+      if (body.mode === "auto") return autoSaveCapture(uid(req), cap.captureId);
       if (body.mode === "direct") {
         return saveCaptureRaw(uid(req), cap.captureId, { type_id: body.type_id });
       }

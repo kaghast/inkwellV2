@@ -70,6 +70,8 @@ import {
   normalizeTagType,
 } from "./src/lib/tagValues";
 import { migrateMarkdownNotesToBlok, migrateVisualModesToBlokBlocks } from "./server/services/migrateToBlok";
+import { parseRaindropBackup, summarizeRaindrop, isRaindropBackupFile, type RaindropBookmark } from "./server/services/raindrop";
+import { startRaindropImport, getImportJob } from "./server/services/importRaindrop";
 
 async function normalizeNoteContentForStorage(
   raw: string | undefined | null,
@@ -513,6 +515,7 @@ api.get("/backup/export", authMiddleware, async (req: AuthRequest, res: Response
           name: g.name,
           type: g.type,
           color: g.color,
+          order_index: g.orderIndex ?? 0,
           created_at: g.createdAt.toISOString(),
         })),
         categories: userCategories.map((c) => ({
@@ -614,6 +617,7 @@ api.post("/backup/import", authMiddleware, async (req: AuthRequest, res: Respons
           name: g.name,
           type: g.type,
           color: g.color || "#6366f1",
+          orderIndex: Number(g.order_index) || 0,
         });
       }
     }
@@ -1333,14 +1337,17 @@ async function handleGoogleOAuthCallback(req: Request, res: Response) {
 const GCAL_READ_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly";
 // Drive: file names, links and icons only (no file contents) for searching and linking files to notes
 const GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly";
+// Drive import: reads file contents (e.g. a Raindrop backup); asked for only when the user imports
+const GDRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 
 // Calendar and Drive share one Google grant per user (google_integrations row).
 // `scopes` holds the services the user turned on here, so each one can be
 // switched off on its own; the grant is revoked when none is left.
-type GoogleService = "calendar" | "drive";
+type GoogleService = "calendar" | "drive" | "drive_import";
 const GOOGLE_SERVICES: Record<GoogleService, { scope: string; label: string; msg: string; tab: string; param: string }> = {
   calendar: { scope: GCAL_READ_SCOPE, label: "Google Takvim", msg: "GCAL", tab: "integrations", param: "gcal" },
   drive: { scope: GDRIVE_SCOPE, label: "Google Drive", msg: "GDRIVE", tab: "drive", param: "gdrive" },
+  drive_import: { scope: GDRIVE_READ_SCOPE, label: "Google Drive (içe aktarma)", msg: "GIMPORT", tab: "import", param: "gimport" },
 };
 
 /** Scopes of the services the user enabled. Rows from before Drive existed mean calendar only. */
@@ -1482,7 +1489,7 @@ async function handleGcalCallback(req: Request, res: Response, state: { uid: str
         return {
           ok: false,
           message:
-            service === "drive"
+            service === "drive" || service === "drive_import"
               ? "Drive erişim izni verilmedi. Lütfen izin ekranında Drive kutusunu işaretleyin."
               : "Takvim okuma izni verilmedi. Lütfen izin ekranında takvim kutusunu işaretleyin.",
         };
@@ -1538,7 +1545,7 @@ function readGcalState(raw: unknown): { uid: string; redirectUri: string; servic
   try {
     const p = jwt.verify(raw, JWT_SECRET) as any;
     if (p?.purpose === "gcal" && typeof p.uid === "string" && typeof p.redirectUri === "string") {
-      return { uid: p.uid, redirectUri: p.redirectUri, service: p.service === "drive" ? "drive" : "calendar" };
+      return { uid: p.uid, redirectUri: p.redirectUri, service: p.service === "drive" || p.service === "drive_import" ? p.service : "calendar" };
     }
   } catch {
     /* expired or not ours */
@@ -1613,6 +1620,7 @@ function registerGoogleServiceRoutes(service: GoogleService, path: string) {
 
 registerGoogleServiceRoutes("calendar", "/integrations/google-calendar");
 registerGoogleServiceRoutes("drive", "/integrations/google-drive");
+registerGoogleServiceRoutes("drive_import", "/integrations/google-drive-import");
 
 /** Throws GcalReconnectError unless the user turned this Google service on. */
 async function requireGoogleService(userId: string, service: GoogleService) {
@@ -1679,6 +1687,184 @@ api.get("/integrations/google-calendar/events", authMiddleware, async (req: Auth
       return res.status(409).json({ detail: "Google Takvim erişimi reddedildi; lütfen Ayarlar'dan yeniden bağlanın", code: "reconnect_required" });
     }
     res.status(502).json({ detail: "Google Takvim etkinlikleri alınamadı" });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Import data (Settings > Veri içe aktar): Raindrop.io backups from Google Drive
+// ---------------------------------------------------------------------------
+const RAINDROP_MAX_BYTES = 25 * 1024 * 1024;
+// Overridable only so tests can point it at a local stand-in for the Drive API
+const DRIVE_API = (process.env.GOOGLE_DRIVE_API_BASE || "https://www.googleapis.com").replace(/\/+$/, "") + "/drive/v3";
+
+/** Calls Google with the user's token, refreshing it once when Google rejects it. */
+async function driveCall<T = any>(userId: string, fn: (token: string) => Promise<{ data: T }>): Promise<T> {
+  await requireGoogleService(userId, "drive_import");
+  try {
+    return (await fn(await getGcalAccessToken(userId, false))).data;
+  } catch (err: any) {
+    if (err?.response?.status !== 401) throw err;
+    return (await fn(await getGcalAccessToken(userId, true))).data;
+  }
+}
+
+function driveImportError(res: Response, err: any, what: string) {
+  if (err instanceof GcalReconnectError) return res.status(409).json({ detail: err.message, code: "reconnect_required" });
+  if (err instanceof AccessError) return res.status(err.status).json({ detail: err.message });
+  if (err?.response?.status === 401 || err?.response?.status === 403) {
+    return res.status(409).json({ detail: "Google Drive erişimi reddedildi; lütfen yeniden bağlanın", code: "reconnect_required" });
+  }
+  if (err?.response?.status === 404) return res.status(404).json({ detail: "Dosya Drive'da bulunamadı" });
+  console.error(`Drive import (${what}) error:`, err?.response?.data || err?.message);
+  return res.status(502).json({ detail: err?.userMessage || `Google Drive: ${what} başarısız oldu` });
+}
+
+const DRIVE_FILE_FIELDS = "id,name,mimeType,size,modifiedTime,parents";
+
+/** Reads a backup file's text; a CSV converted to a Google Sheet is exported as CSV. */
+async function downloadDriveText(userId: string, fileId: string): Promise<{ name: string; text: string }> {
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) throw new AccessError(400, "Geçersiz dosya");
+  const meta: any = await driveCall(userId, (t) =>
+    axios.get(`${DRIVE_API}/files/${fileId}`, {
+      headers: { Authorization: `Bearer ${t}` },
+      params: { fields: DRIVE_FILE_FIELDS, supportsAllDrives: true },
+      timeout: 10000,
+    })
+  );
+  if (Number(meta?.size || 0) > RAINDROP_MAX_BYTES) throw new AccessError(413, "Dosya çok büyük (en fazla 25 MB)");
+  const isSheet = meta?.mimeType === "application/vnd.google-apps.spreadsheet";
+  const text: string = await driveCall(userId, (t) =>
+    axios.get(
+      isSheet ? `${DRIVE_API}/files/${fileId}/export` : `${DRIVE_API}/files/${fileId}`,
+      {
+        headers: { Authorization: `Bearer ${t}` },
+        params: isSheet ? { mimeType: "text/csv" } : { alt: "media", supportsAllDrives: true },
+        responseType: "text",
+        transformResponse: (x: any) => x,
+        maxContentLength: RAINDROP_MAX_BYTES,
+        timeout: 60000,
+      }
+    )
+  );
+  return { name: String(meta?.name || "raindrop"), text: String(text || "") };
+}
+
+function parseBackupOr400(text: string, name: string) {
+  let items: RaindropBookmark[];
+  try {
+    items = parseRaindropBackup(text, name);
+  } catch (e: any) {
+    throw new AccessError(400, e?.message || "Dosya okunamadı");
+  }
+  if (items.length === 0) throw new AccessError(400, "Dosyada içe aktarılacak yer imi bulunamadı. Raindrop'un CSV ya da HTML yedeği olduğundan emin ol.");
+  return items;
+}
+
+// Raindrop backups in Drive: files named like it, and files in a "Raindrop" folder. q searches any name.
+api.get("/import/raindrop/drive-files", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const userId = req.user!.userId;
+  const q = String(req.query.q || "").trim().slice(0, 200).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const list = (query: string) =>
+    driveCall(userId, (t) =>
+      axios.get(`${DRIVE_API}/files`, {
+        headers: { Authorization: `Bearer ${t}` },
+        params: { q: query, pageSize: 50, orderBy: "modifiedTime desc", fields: `files(${DRIVE_FILE_FIELDS})`, supportsAllDrives: true, includeItemsFromAllDrives: true },
+        timeout: 10000,
+      })
+    ).then((d: any) => (Array.isArray(d?.files) ? d.files : []));
+  try {
+    const notFolder = "trashed = false and mimeType != 'application/vnd.google-apps.folder'";
+    let found: any[];
+    if (q) found = await list(`${notFolder} and name contains '${q}'`);
+    else {
+      const [named, folders] = await Promise.all([
+        list(`${notFolder} and name contains 'raindrop'`),
+        list("trashed = false and mimeType = 'application/vnd.google-apps.folder' and name contains 'raindrop'"),
+      ]);
+      const inFolders = folders.length
+        ? await list(`${notFolder} and (${folders.slice(0, 10).map((f: any) => `'${f.id}' in parents`).join(" or ")})`)
+        : [];
+      const byId = new Map<string, any>();
+      for (const f of [...named, ...inFolders]) byId.set(f.id, f);
+      found = [...byId.values()].sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)));
+    }
+    res.json({
+      files: found
+        .filter((f) => isRaindropBackupFile(f.name || "", f.mimeType || "") || f.mimeType === "application/vnd.google-apps.spreadsheet")
+        .map((f) => ({ id: f.id, name: f.name, mime_type: f.mimeType, size: f.size ? Number(f.size) : null, modified_time: f.modifiedTime || null })),
+    });
+  } catch (err: any) {
+    driveImportError(res, err, "dosyalar listelenemedi");
+  }
+});
+
+api.post("/import/raindrop/preview", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const { name, text } = await downloadDriveText(req.user!.userId, String(req.body?.file_id || ""));
+    const items = parseBackupOr400(text, name);
+    res.json({ file_name: name, summary: summarizeRaindrop(items), sample: items.slice(0, 5).map((b) => ({ title: b.title, url: b.url, folder: b.folder.join(" / "), tags: b.tags })) });
+  } catch (err: any) {
+    driveImportError(res, err, "dosya okunamadı");
+  }
+});
+
+api.post("/import/raindrop", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const userId = req.user!.userId;
+  try {
+    const { name, text } = await downloadDriveText(userId, String(req.body?.file_id || ""));
+    const items = parseBackupOr400(text, name);
+    const job = startRaindropImport(userId, name, items, {
+      folders_as_areas: req.body?.folders_as_areas !== false,
+      skip_duplicates: req.body?.skip_duplicates !== false,
+      space_id: typeof req.body?.space_id === "string" ? req.body.space_id : null,
+    });
+    res.json(job);
+  } catch (err: any) {
+    driveImportError(res, err, "içe aktarma başlatılamadı");
+  }
+});
+
+// The same import from a Raindrop export on the user's computer: the browser sends the file's text
+function uploadedBackup(body: any): { name: string; text: string } {
+  const text = typeof body?.text === "string" ? body.text : "";
+  const name = typeof body?.file_name === "string" ? body.file_name.slice(0, 200) : "raindrop";
+  if (!text.trim()) throw new AccessError(400, "Dosya boş");
+  if (Buffer.byteLength(text, "utf8") > RAINDROP_MAX_BYTES) throw new AccessError(413, "Dosya çok büyük (en fazla 25 MB)");
+  if (!/\.(csv|html?)$/i.test(name)) throw new AccessError(400, "Yalnız Raindrop'un CSV ya da HTML dışa aktarımı içe aktarılabilir");
+  return { name, text };
+}
+
+api.post("/import/raindrop/upload/preview", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const { name, text } = uploadedBackup(req.body);
+    const items = parseBackupOr400(text, name);
+    res.json({ file_name: name, summary: summarizeRaindrop(items), sample: items.slice(0, 5).map((b) => ({ title: b.title, url: b.url, folder: b.folder.join(" / "), tags: b.tags })) });
+  } catch (err: any) {
+    driveImportError(res, err, "dosya okunamadı");
+  }
+});
+
+api.post("/import/raindrop/upload", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const { name, text } = uploadedBackup(req.body);
+    const items = parseBackupOr400(text, name);
+    res.json(
+      startRaindropImport(req.user!.userId, name, items, {
+        folders_as_areas: req.body?.folders_as_areas !== false,
+        skip_duplicates: req.body?.skip_duplicates !== false,
+        space_id: typeof req.body?.space_id === "string" ? req.body.space_id : null,
+      })
+    );
+  } catch (err: any) {
+    driveImportError(res, err, "içe aktarma başlatılamadı");
+  }
+});
+
+api.get("/import/jobs/:id", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    res.json(getImportJob(req.user!.userId, req.params.id));
+  } catch (err: any) {
+    driveImportError(res, err, "iş");
   }
 });
 
@@ -1749,21 +1935,28 @@ app.get(["/api/auth/google/callback", "/api/auth/google/callback/"], handleGoogl
 // ---------------------------------------------------------------------------
 // Item Groups Endpoints (Tags, People, Locations, Categories)
 // ---------------------------------------------------------------------------
+function serializeGroup(g: typeof itemGroups.$inferSelect) {
+  return {
+    group_id: g.groupId,
+    user_id: g.userId,
+    name: g.name,
+    type: g.type,
+    color: g.color,
+    order_index: g.orderIndex ?? 0,
+    created_at: g.createdAt.toISOString(),
+    updated_at: g.updatedAt.toISOString(),
+  };
+}
+
 api.get("/groups", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const type = req.query.type as string; // 'tags' | 'people' | 'locations' | 'categories'
   try {
     let query = db.select().from(itemGroups).where(eq(itemGroups.userId, userId));
     const all = await query;
-    let filtered = all.map((g) => ({
-      group_id: g.groupId,
-      user_id: g.userId,
-      name: g.name,
-      type: g.type,
-      color: g.color,
-      created_at: g.createdAt.toISOString(),
-      updated_at: g.updatedAt.toISOString(),
-    }));
+    // Dragged order first; groups never reordered keep their creation order
+    const sorted = [...all].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0) || a.createdAt.getTime() - b.createdAt.getTime());
+    let filtered = sorted.map(serializeGroup);
     if (type) {
       filtered = filtered.filter((g) => g.type === type);
     }
@@ -1785,25 +1978,41 @@ api.post("/groups", authMiddleware, async (req: AuthRequest, res: Response) => {
 
   const groupId = genId("grp");
   try {
+    const siblings = await db.select({ o: itemGroups.orderIndex }).from(itemGroups).where(and(eq(itemGroups.userId, userId), eq(itemGroups.type, type)));
+    const last = siblings.reduce((m: number, r: { o: number | null }) => Math.max(m, r.o ?? 0), 0);
     await db.insert(itemGroups).values({
       groupId,
       userId,
       name: name.trim(),
       type,
       color: color || null,
+      orderIndex: siblings.length ? last + 1 : 0,
     });
     const created = (await db.select().from(itemGroups).where(eq(itemGroups.groupId, groupId)).limit(1))[0];
-    res.json({
-      group_id: created.groupId,
-      user_id: created.userId,
-      name: created.name,
-      type: created.type,
-      color: created.color,
-      created_at: created.createdAt.toISOString(),
-      updated_at: created.updatedAt.toISOString(),
-    });
+    res.json(serializeGroup(created));
   } catch (err: any) {
     res.status(500).json({ detail: "Grup oluşturulamadı", error: err.message });
+  }
+});
+
+/** Saves the dragged order of a user's groups: ids in their new order. */
+api.put("/groups/order", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const userId = req.user!.userId;
+  const ids = (req.body || {}).ids;
+  if (!Array.isArray(ids) || ids.length > 500 || !ids.every((x: unknown) => typeof x === "string")) {
+    return res.status(400).json({ detail: "Geçersiz sıralama" });
+  }
+  try {
+    const owned = new Set(
+      ((await db.select({ id: itemGroups.groupId }).from(itemGroups).where(eq(itemGroups.userId, userId))) as { id: string }[]).map((r) => r.id)
+    );
+    const ordered = (ids as string[]).filter((x, i, a) => owned.has(x) && a.indexOf(x) === i);
+    for (let i = 0; i < ordered.length; i++) {
+      await db.update(itemGroups).set({ orderIndex: i, updatedAt: new Date() }).where(and(eq(itemGroups.groupId, ordered[i]), eq(itemGroups.userId, userId)));
+    }
+    res.json({ ok: true, ids: ordered });
+  } catch (err: any) {
+    res.status(500).json({ detail: "Sıralama kaydedilemedi", error: err.message });
   }
 });
 
@@ -1824,15 +2033,7 @@ api.put("/groups/:group_id", authMiddleware, async (req: AuthRequest, res: Respo
 
     await db.update(itemGroups).set(updateObj).where(eq(itemGroups.groupId, groupId));
     const updated = (await db.select().from(itemGroups).where(eq(itemGroups.groupId, groupId)).limit(1))[0];
-    res.json({
-      group_id: updated.groupId,
-      user_id: updated.userId,
-      name: updated.name,
-      type: updated.type,
-      color: updated.color,
-      created_at: updated.createdAt.toISOString(),
-      updated_at: updated.updatedAt.toISOString(),
-    });
+    res.json(serializeGroup(updated));
   } catch (err: any) {
     res.status(500).json({ detail: "Grup güncellenemedi", error: err.message });
   }
@@ -4474,7 +4675,10 @@ const handleImageUpload = async (req: AuthRequest, res: Response) => {
   }
   const fileId = genId("file");
   const contentType = file.mimetype || "application/octet-stream";
-  const filename = file.originalname || "attachment";
+  // Multer reads the multipart file name as latin1; browsers send UTF-8 ("Toplantı.png")
+  const rawName = file.originalname || "attachment";
+  const utf8Name = Buffer.from(rawName, "latin1").toString("utf8");
+  const filename = /[\u0080-\u00ff]/.test(rawName) && !utf8Name.includes("\ufffd") ? utf8Name : rawName;
 
   try {
     // 1. Save to database
