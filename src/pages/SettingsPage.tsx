@@ -8,6 +8,7 @@ import SpacesSettings from "@/components/settings/SpacesSettings";
 import { saasApi } from "@/lib/saasApi";
 import TemplatesSettings from "@/components/settings/TemplatesSettings";
 import GoogleDriveFilesSettings from "@/components/settings/GoogleDriveFilesSettings";
+import ImportSettings from "@/components/settings/ImportSettings";
 import { useGdriveStatus } from "@/lib/googleDrive";
 import InstallAppCard from "@/components/settings/InstallAppCard";
 import { useGcalStatus } from "@/lib/googleCalendar";
@@ -81,7 +82,7 @@ import {
 import { toast } from "sonner";
 import type { User } from "@/types";
 
-type SettingsTab = "appearance" | "spaces" | "note_types" | "templates" | "ai" | "billing" | "team" | "integrations" | "drive" | "export_import" | "account";
+type SettingsTab = "appearance" | "spaces" | "note_types" | "templates" | "ai" | "billing" | "team" | "integrations" | "drive" | "import" | "export_import" | "account";
 
 const FILTER_OPTIONS: { id: NoteDefaultFilter; label: string; desc: string; icon: any }[] = [
   {
@@ -549,6 +550,20 @@ export default function SettingsPage() {
 
           <button
             type="button"
+            onClick={() => handleTabChange("import")}
+            data-testid="settings-tab-import"
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-all text-left cursor-pointer ${
+              activeTab === "import"
+                ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+                : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+            }`}
+          >
+            <Upload className="w-4 h-4 shrink-0 text-sky-500" />
+            <span className="truncate flex-1">Veri içe aktar</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleTabChange("export_import")}
             data-testid="settings-tab-export-import"
             className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-all text-left cursor-pointer ${
@@ -992,6 +1007,8 @@ export default function SettingsPage() {
           )}
 
           {/* TAB 3: Yerel Dosya Dışa / İçe Aktar */}
+          {activeTab === "import" && <ImportSettings />}
+
           {activeTab === "export_import" && (
             <div className="space-y-8 animate-in fade-in duration-200">
               <div>

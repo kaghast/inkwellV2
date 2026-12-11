@@ -1437,3 +1437,41 @@ describe("auto tags for pasted bookmarks and images", () => {
     assert.deepEqual(areaChoices(rows).map((x) => x.path), ["İş", "İş / Müşteriler"]);
   });
 });
+
+describe("Raindrop backup import", () => {
+  test("CSV: quoted fields, folder path, tags, highlights, Unsorted, invalid links dropped", async () => {
+    const { parseRaindropBackup } = await import("../server/services/raindrop");
+    const csv = 'id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite\n' +
+      '1,"Başlık, virgüllü","Not ""alıntı""",Özet,https://example.com/a,İş/Okuma,"yapay zeka, ml",2024-01-02T10:00:00.000Z,,"Highlight: bir\nHighlight: iki",true\n' +
+      "2,Boş,,,https://b.test/,Unsorted,,,,,false\n3,Kötü,,,javascript:alert(1),,,,,,\n";
+    const items = parseRaindropBackup(csv, "backup.csv");
+    assert.equal(items.length, 2);
+    assert.equal(items[0].title, "Başlık, virgüllü");
+    assert.equal(items[0].note, 'Not "alıntı"');
+    assert.deepEqual(items[0].folder, ["İş", "Okuma"]);
+    assert.deepEqual(items[0].tags, ["yapay zeka", "ml"]);
+    assert.deepEqual(items[0].highlights, ["bir", "iki"]);
+    assert.equal(items[0].favorite, true);
+    assert.deepEqual(items[1].folder, []);
+  });
+  test("HTML: nested folders, ADD_DATE, TAGS and the <DD> note", async () => {
+    const { parseRaindropBackup } = await import("../server/services/raindrop");
+    const html = '<!DOCTYPE NETSCAPE-Bookmark-file-1><H1>B</H1><DL><p><DT><H3>Menu</H3><DL><p>' +
+      '<DT><A HREF="https://x.test/1" ADD_DATE="1700000000" TAGS="a,b">Bir &amp; iki</A><DD>Açıklama' +
+      '<DT><H3>Alt</H3><DL><p><DT><A HREF="https://x.test/2">İki</A></DL><p></DL><p><DT><A HREF="https://x.test/3">Kök</A></DL><p>';
+    const items = parseRaindropBackup(html, "Raindrop.io.html");
+    assert.deepEqual(items.map((b) => [b.title, b.folder.join("/")]), [["Bir & iki", "Menu"], ["İki", "Menu/Alt"], ["Kök", ""]]);
+    assert.deepEqual(items[0].tags, ["a", "b"]);
+    assert.equal(items[0].note, "Açıklama");
+    assert.equal(items[0].created, "2023-11-14T22:13:20.000Z");
+  });
+  test("note content: link first (bookmark card), note, excerpt, highlights, #tags", async () => {
+    const { raindropNoteContent } = await import("../server/services/raindrop");
+    const md = raindropNoteContent({ id: "1", url: "https://e.test/", title: "T", note: "Not", excerpt: "Özet", folder: [], tags: ["Yapay Zeka"], created: null, cover: null, highlights: ["vurgu"], favorite: false }, ["favori"]);
+    assert.equal(md, "https://e.test/\n\nNot\n\n> Özet\n\n## Vurgular\n\n> vurgu\n\n#yapay-zeka #favori");
+  });
+  test("a CSV without a url column is refused", async () => {
+    const { parseRaindropBackup } = await import("../server/services/raindrop");
+    assert.throws(() => parseRaindropBackup("a,b\n1,2", "x.csv"), /Raindrop/);
+  });
+});
