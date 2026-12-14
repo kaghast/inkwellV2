@@ -27,6 +27,7 @@ import api, { formatApiError } from "@/lib/api";
 import { countTasks, taskPatchBody, type TaskState } from "@/lib/tasks";
 import { periodLabel } from "@/lib/period";
 import type { Note, LocationItem, Category, NoteType } from "@/types";
+import LocationOptions from "@/components/LocationOptions";
 import MarkdownView from "@/components/MarkdownView";
 import MarkdownEditor from "@/components/MarkdownEditor";
 import NoteCommentsSection from "@/components/NoteCommentsSection";
@@ -46,12 +47,15 @@ import {
   hasBlokContent,
   parseBlokContent,
   serializeBlokContent,
+  getActiveSidebarDragItem,
+  isSidebarDragEvent,
+  takeDroppedSidebarItem,
   type SidebarDropItem,
 } from "@/lib/blokContent";
 import TagValueDialog from "@/components/TagValueDialog";
 import { formatTagWithValue } from "@/lib/tagValues";
 import MediaNoteBody, { type MediaView } from "@/components/media/MediaNoteBody";
-import { noteMedia } from "@/lib/mediaNotes";
+import { mediaDropBlockId, noteMedia } from "@/lib/mediaNotes";
 import { BOOKMARK_TYPE_ID, isMediaType } from "@/lib/objectTypes";
 import { Button } from "@/components/ui/button";
 import {
@@ -254,6 +258,8 @@ export default function NoteCard({
     }
   }
 
+  /** Text of the side bar item held over a media card. */
+  const [dropHint, setDropHint] = useState<string | null>(null);
   const [pendingBlockDrop, setPendingBlockDrop] = useState<{
     blockId: string | null;
     item: SidebarDropItem;
@@ -518,6 +524,27 @@ export default function NoteCard({
 
   return (
     <article
+      {...(showMedia && canUpdateTasks
+        ? {
+            // Ordinary notes take drops block by block; a media card takes them as a whole
+            onDragOver: (e: React.DragEvent) => {
+              if (!isSidebarDragEvent(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              if (!dropHint) setDropHint(getActiveSidebarDragItem()?.text || "Nota ekle");
+            },
+            onDragLeave: (e: React.DragEvent) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropHint(null);
+            },
+            onDrop: (e: React.DragEvent) => {
+              if (!isSidebarDragEvent(e)) return;
+              e.preventDefault();
+              setDropHint(null);
+              const item = takeDroppedSidebarItem(e);
+              if (item) handleDropOnBlock(mediaDropBlockId(extractCommentsFromContent(note.content || "").mainContent, item.type), item);
+            },
+          }
+        : {})}
       onDoubleClick={(e) => {
         const target = e.target as HTMLElement;
         if (
@@ -543,9 +570,14 @@ export default function NoteCard({
           : note.pinned
           ? "bg-card border-primary/40 shadow-xs ring-1 ring-primary/20"
           : "bg-card border-border/70 hover:border-border hover:shadow-2xs"
-      }`}
+      } ${dropHint && showMedia ? "ring-2 ring-primary/70" : ""}`}
       data-testid={`note-card-${note.note_id}`}
     >
+      {dropHint && showMedia && (
+        <span className="pointer-events-none absolute right-2 top-2 z-10 rounded bg-primary px-1.5 py-0.5 text-[11px] font-medium text-primary-foreground" data-testid="media-drop-hint">
+          + {dropHint}
+        </span>
+      )}
       {showMedia && media ? (
         <MediaNoteBody
           note={note}
@@ -840,11 +872,7 @@ export default function NoteCard({
                       className="bg-muted/70 border border-border px-2 py-1 rounded text-xs text-foreground"
                     >
                       <option value="">— Konum Yok —</option>
-                      {locations.map((l) => (
-                        <option key={l.location_id} value={l.location_id}>
-                          {l.name}
-                        </option>
-                      ))}
+                      <LocationOptions locations={locations} />
                     </select>
                   )}
                 </div>

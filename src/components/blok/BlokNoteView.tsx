@@ -32,9 +32,9 @@ import { highlightText } from "@/lib/highlight";
 import { inspectBlokLists, type Signifier, type TaskState } from "@/lib/tasks";
 import {
   getActiveSidebarDragItem,
-  parseSidebarDragPayload,
+  isSidebarDragEvent,
+  takeDroppedSidebarItem,
   richTextToPlain,
-  setActiveSidebarDragItem,
   type BlockMetaToken,
   type BlokDocument,
   type RichTextSegment,
@@ -45,6 +45,8 @@ import TimeSlotCard from "@/components/TimeSlotCard";
 import { DrawingView } from "@/components/drawing/DrawingBlock";
 import MindmapViewer from "@/components/mindmap/MindmapViewer";
 import OutlineViewer from "@/components/outline/OutlineViewer";
+import EditedImage from "@/components/media/EditedImage";
+import { imageEditOf, type ImageEdit } from "@/lib/imageEdit";
 import { InlineLink, LinkPreviewCard } from "@/components/LinkPreview";
 import type { TimeSlotData } from "@/lib/timeslot";
 import { TAG_WITH_VALUE_RE } from "@/lib/tagValues";
@@ -397,21 +399,23 @@ function TaskStateMenu({
   );
 }
 
-function LightboxImage({ url, caption, alt }: { url: string; caption?: string; alt?: string }) {
+function LightboxImage({ url, caption, alt, edit }: { url: string; caption?: string; alt?: string; edit?: ImageEdit }) {
   const [open, setOpen] = useState(false);
   if (!isSafeHref(url)) return null;
   return (
     <>
       <figure className="my-3 not-prose">
-        <img
+        <EditedImage
           src={url}
           alt={alt || caption || "Görsel"}
+          edit={edit}
+          fit="contain"
+          maxHeight="480px"
           onClick={(e) => {
             e.stopPropagation();
             setOpen(true);
           }}
-          className="max-w-full rounded-md border border-border cursor-zoom-in hover:opacity-95 transition-opacity max-h-[480px] object-contain"
-          loading="lazy"
+          className="rounded-md border border-border cursor-zoom-in hover:opacity-95 transition-opacity"
         />
         {caption && <figcaption className="text-xs text-muted-foreground mt-1.5">{caption}</figcaption>}
       </figure>
@@ -421,7 +425,7 @@ function LightboxImage({ url, caption, alt }: { url: string; caption?: string; a
             <DialogTitle>{caption || alt || "Görsel önizleme"}</DialogTitle>
           </DialogHeader>
           <div className="relative flex items-center justify-center">
-            <img src={url} alt={alt || caption || "Görsel"} className="max-h-[82vh] max-w-full object-contain rounded" />
+            <EditedImage src={url} alt={alt || caption || "Görsel"} edit={edit} fit="contain" maxHeight="82vh" className="rounded" />
           </div>
           {caption && <p className="text-xs text-center text-muted-foreground pb-1">{caption}</p>}
         </DialogContent>
@@ -665,20 +669,6 @@ export default function BlokNoteView({
 }: BlokNoteViewProps) {
   const [pendingIdx, setPendingIdx] = useState<number | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | "__new__" | null>(null);
-
-  const isSidebarDragEvent = (e: React.DragEvent): boolean => {
-    if (getActiveSidebarDragItem()) return true;
-    const types = Array.from(e.dataTransfer?.types || []);
-    return types.includes("application/json");
-  };
-
-  const resolveDroppedSidebarItem = (e: React.DragEvent): SidebarDropItem | null => {
-    const raw = e.dataTransfer?.getData("application/json") || "";
-    const parsed = parseSidebarDragPayload(raw);
-    const fallback = getActiveSidebarDragItem();
-    setActiveSidebarDragItem(null);
-    return parsed || fallback;
-  };
 
   const activeDragPreview = dragOverTarget ? getActiveSidebarDragItem() : null;
 
@@ -1010,7 +1000,7 @@ export default function BlokNoteView({
 
       case "image":
         return d.url ? (
-          <LightboxImage key={key} url={String(d.url)} caption={d.caption} alt={d.alt} />
+          <LightboxImage key={key} url={String(d.url)} caption={d.caption} alt={d.alt} edit={imageEditOf(d)} />
         ) : null;
 
       case "file": {
@@ -1379,7 +1369,7 @@ export default function BlokNoteView({
             }
           }}
           onDrop={(e) => {
-            const item = resolveDroppedSidebarItem(e);
+            const item = takeDroppedSidebarItem(e);
             setDragOverTarget(null);
             if (!item) return;
             e.preventDefault();
@@ -1439,7 +1429,7 @@ export default function BlokNoteView({
                 }
               }}
               onDrop={(e) => {
-                const item = resolveDroppedSidebarItem(e);
+                const item = takeDroppedSidebarItem(e);
                 setDragOverTarget(null);
                 if (!item) return;
                 e.preventDefault();
@@ -1488,7 +1478,7 @@ export default function BlokNoteView({
             }
           }}
           onDrop={(e) => {
-            const item = resolveDroppedSidebarItem(e);
+            const item = takeDroppedSidebarItem(e);
             setDragOverTarget(null);
             if (!item) return;
             e.preventDefault();

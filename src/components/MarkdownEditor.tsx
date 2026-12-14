@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { OutputData } from "@bloklabs/core";
 import { BlokEditor, useBlokHandle } from "@bloklabs/react";
 import { useTheme } from "@/contexts/ThemeContext";
+import { suggestionOrder } from "@/lib/suggestionOrder";
 import api from "@/lib/api";
 import type { Tag, Person, Note } from "@/types";
 import {
@@ -539,12 +540,12 @@ export default function MarkdownEditor({
         if (trigger.kind === "tag") {
           const { data } = await api.get<Tag[]>("/tags", { params: { q: q || undefined } });
           if (cancelled) return;
-          const opts: InlineSuggestionOption[] = (Array.isArray(data) ? data : []).slice(0, 8).map((t) => {
+          const opts: InlineSuggestionOption[] = suggestionOrder(Array.isArray(data) ? data : [], q.replace(/^#/, "")).slice(0, 8).map((t) => {
             const tt = normalizeTagType(t.tag_type);
             return {
               key: `tag-${t.tag_id || t.name}`,
               label: `#${t.name}`,
-              sublabel: tt !== "plain" ? TAG_TYPE_LABELS[tt] : undefined,
+              sublabel: [tt !== "plain" ? TAG_TYPE_LABELS[tt] : "", t.archived ? "Arşivde" : ""].filter(Boolean).join(" · ") || undefined,
               insertText: `#${t.name} `,
               tag: t,
             };
@@ -563,9 +564,10 @@ export default function MarkdownEditor({
         } else if (trigger.kind === "person") {
           const { data } = await api.get<Person[]>("/people", { params: { q: q || undefined } });
           if (cancelled) return;
-          const opts: InlineSuggestionOption[] = (Array.isArray(data) ? data : []).slice(0, 8).map((p) => ({
+          const opts: InlineSuggestionOption[] = suggestionOrder(Array.isArray(data) ? data : [], q.replace(/^@/, "")).slice(0, 8).map((p) => ({
             key: `person-${p.person_id || p.name}`,
             label: `@${p.name}`,
+            sublabel: p.archived ? "Arşivde" : undefined,
             insertText: `@${p.name} `,
           }));
           if (q && !opts.some((o) => o.label.toLowerCase() === `@${q.toLowerCase()}`)) {

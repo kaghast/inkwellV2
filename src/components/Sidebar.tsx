@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useCallback, ComponentType } from "react";
-import { Link, useLocation } from "react-router-dom";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Hash,
   Users,
@@ -16,24 +15,8 @@ import {
   ChevronDown,
   ChevronRight,
   GripVertical,
-  ArrowRightLeft,
   Plus,
-  Copy,
-  Smile,
-  Type,
-  FileText,
-  Settings,
-  Flame,
-  Library,
 } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
-  DropdownMenuLabel,
-} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -43,409 +26,16 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useFilter } from "@/contexts/FilterContext";
 import api, { formatApiError } from "@/lib/api";
 import { toast } from "sonner";
 import type { Tag, Person, LocationItem, ItemGroup, StickerItem, PhraseItem } from "@/types";
 import LocationPicker from "@/components/LocationPicker";
+import ItemSettingsDialog, { type SidebarItemRef } from "@/components/sidebar/ItemSettingsDialog";
+import SidebarItemRow, { type SidebarRowItem } from "@/components/sidebar/SidebarItemRow";
+import { fetchItemCounts, type ItemNoteCounts } from "@/lib/sidebarItems";
 import TagSettingsDialog from "@/components/TagSettingsDialog";
-import { setActiveSidebarDragItem, type SidebarDropItem } from "@/lib/blokContent";
-import { TAG_TYPE_LABELS, normalizeTagCustomField, normalizeTagType } from "@/lib/tagValues";
-import { tagPath } from "@/lib/tagCollections";
 
-export type RowFilterType = "tag" | "person" | "location" | "sticker" | "phrase";
 export type SidebarTab = "tags" | "people" | "locations" | "stickers" | "phrases";
-
-interface EditableRowProps {
-  icon: ComponentType<{ className?: string; strokeWidth?: number | string; style?: React.CSSProperties }>;
-  emojiContent?: string;
-  label: string;
-  subLabel?: string;
-  to?: string;
-  filterType: RowFilterType;
-  filterValue: string;
-  itemId: string;
-  groupId?: string | null;
-  groups: ItemGroup[];
-  iconColor?: string;
-  tagObj?: Tag;
-  onOpenSettings?: () => void;
-  onRename: (newName: string, extra?: any) => Promise<void>;
-  onDelete: () => Promise<void>;
-  onMoveToGroup: (targetGroupId: string | null) => Promise<void>;
-  onDragStart?: (e: React.DragEvent) => void;
-  onClickCopy?: () => void;
-  testIdPrefix?: string;
-}
-
-function EditableRow({
-  icon: Icon,
-  emojiContent,
-  label,
-  subLabel,
-  to,
-  filterType,
-  filterValue,
-  itemId,
-  groupId,
-  groups,
-  iconColor,
-  tagObj,
-  onOpenSettings,
-  onRename,
-  onDelete,
-  onMoveToGroup,
-  onDragStart,
-  onClickCopy,
-  testIdPrefix = "sidebar-item",
-}: EditableRowProps) {
-  const [editing, setEditing] = useState(false);
-  const [val, setVal] = useState(label);
-  const [subVal, setSubVal] = useState(subLabel || "");
-  const [loading, setLoading] = useState(false);
-  const location = useLocation();
-  const { tryAddFilter } = useFilter();
-
-  const isActive = to ? location.pathname === to : false;
-
-  const handleSave = async (e: React.MouseEvent | React.FormEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const trimmed = val.trim();
-    if (!trimmed) {
-      setEditing(false);
-      setVal(label);
-      return;
-    }
-    setLoading(true);
-    try {
-      await onRename(trimmed, subVal.trim());
-      setEditing(false);
-      toast.success("Güncellendi");
-    } catch (err: any) {
-      toast.error(formatApiError(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDelete = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!window.confirm(`"${label}" silinsin mi?`)) return;
-    setLoading(true);
-    try {
-      await onDelete();
-      toast.success("Silindi");
-    } catch (err: any) {
-      toast.error(formatApiError(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (editing) {
-    return (
-      <form
-        onSubmit={handleSave}
-        className="flex flex-col gap-1 px-2 py-1.5 bg-muted/80 rounded text-xs"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-1.5">
-          {emojiContent ? (
-            <span className="text-sm shrink-0 leading-none">{emojiContent}</span>
-          ) : (
-            <Icon className="w-3.5 h-3.5 text-muted-foreground shrink-0" style={iconColor ? { color: iconColor } : undefined} />
-          )}
-          <input
-            type="text"
-            value={val}
-            onChange={(e) => setVal(e.target.value)}
-            autoFocus
-            disabled={loading}
-            placeholder={filterType === "phrase" ? "Anahtar Sözcük" : "İsim"}
-            className="flex-1 bg-transparent text-foreground outline-none border-b border-primary text-xs px-0.5 py-0.5"
-            data-testid={`${testIdPrefix}-input`}
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            className="text-emerald-600 hover:text-emerald-700 p-0.5 cursor-pointer"
-            data-testid={`${testIdPrefix}-save`}
-          >
-            <Check className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => {
-              setEditing(false);
-              setVal(label);
-              setSubVal(subLabel || "");
-            }}
-            className="text-muted-foreground hover:text-foreground p-0.5 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {filterType === "phrase" && (
-          <div className="space-y-0.5 pt-0.5">
-            <textarea
-              value={subVal}
-              onChange={(e) => setSubVal(e.target.value)}
-              maxLength={120}
-              placeholder="Cümle metni (Maks 120 karakter)..."
-              className="w-full bg-background/80 text-foreground border border-border rounded p-1 text-[11px] outline-none focus:border-primary resize-none h-12"
-            />
-            <div className="text-[10px] text-right text-muted-foreground font-mono">
-              {subVal.length}/120
-            </div>
-          </div>
-        )}
-      </form>
-    );
-  }
-
-  const handleCopyText = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const textToCopy = subLabel || emojiContent || label;
-    navigator.clipboard.writeText(textToCopy);
-    toast.success(`"${textToCopy}" kopyalandı`);
-    onClickCopy?.();
-  };
-
-  return (
-    <div
-      draggable
-      onDragStart={(e) => {
-        let textPayload = "";
-        if (filterType === "tag") textPayload = `#${label}`;
-        else if (filterType === "person") textPayload = `@${label}`;
-        else if (filterType === "location") textPayload = `📍 ${label}`;
-        else if (filterType === "sticker") textPayload = emojiContent || label;
-        else if (filterType === "phrase") textPayload = subLabel || label;
-
-        const tagType = filterType === "tag" ? normalizeTagType(tagObj?.tag_type) : undefined;
-        const customField =
-          filterType === "tag" && tagType
-            ? normalizeTagCustomField(tagType, tagObj?.custom_field)
-            : undefined;
-
-        const payload = {
-          type: filterType,
-          filterType,
-          itemId,
-          name: label,
-          label,
-          filterValue,
-          content: emojiContent || subLabel || label,
-          phrase: subLabel || undefined,
-          sourceGroupId: groupId || null,
-          location_id: filterType === "location" ? itemId : undefined,
-          tag_id: filterType === "tag" ? itemId : undefined,
-          tag_type: tagType,
-          custom_field: customField,
-          person_id: filterType === "person" ? itemId : undefined,
-          sticker_id: filterType === "sticker" ? itemId : undefined,
-          phrase_id: filterType === "phrase" ? itemId : undefined,
-          data: {
-            id: itemId,
-            name: label,
-            content: emojiContent || subLabel || label,
-          },
-        };
-
-        const dragItem: SidebarDropItem = {
-          type: filterType,
-          label:
-            filterType === "tag"
-              ? label.replace(/^#/, "").trim().toLowerCase()
-              : filterType === "person"
-              ? label.replace(/^@/, "").trim().toLowerCase()
-              : label,
-          text: textPayload,
-          id: itemId,
-          ...(filterType === "tag" ? { tagType, customField } : {}),
-        };
-        setActiveSidebarDragItem(dragItem);
-
-        e.dataTransfer.setData("application/json", JSON.stringify(payload));
-        e.dataTransfer.setData("text/plain", textPayload);
-        e.dataTransfer.effectAllowed = "copyMove";
-        onDragStart?.(e);
-      }}
-      onDragEnd={() => {
-        setActiveSidebarDragItem(null);
-      }}
-      className={`group flex items-center justify-between px-2 py-1.5 rounded-md text-xs transition-all cursor-grab active:cursor-grabbing select-none ${
-        isActive
-          ? "bg-foreground/10 text-foreground font-semibold"
-          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-      }`}
-    >
-      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-        <GripVertical className="w-3 h-3 text-muted-foreground/30 group-hover:text-muted-foreground transition-colors shrink-0 cursor-grab" />
-        {to ? (
-          <Link
-            to={to}
-            onClick={(e) => {
-              if (tryAddFilter(filterType as any, filterValue, e)) {
-                e.preventDefault();
-              }
-            }}
-            className="flex items-center gap-1.5 min-w-0 flex-1 truncate"
-            data-testid={`${testIdPrefix}-link`}
-          >
-            {emojiContent ? (
-              <span className="text-sm shrink-0 leading-none">{emojiContent}</span>
-            ) : filterType === "tag" && tagObj?.tag_type === "habit" ? (
-              <span title={TAG_TYPE_LABELS.habit} className="inline-flex shrink-0">
-                <Flame className="w-3.5 h-3.5 text-amber-500" />
-              </span>
-            ) : filterType === "tag" && tagObj?.tag_type === "collection" ? (
-              <span title={TAG_TYPE_LABELS.collection} className="inline-flex shrink-0">
-                <Library className="w-3.5 h-3.5 text-teal-500" />
-              </span>
-            ) : (
-              <Icon className="w-3.5 h-3.5 shrink-0" style={iconColor ? { color: iconColor } : undefined} />
-            )}
-            <span className="truncate">{label}</span>
-          </Link>
-        ) : (
-          <div
-            onClick={handleCopyText}
-            className="flex items-center gap-1.5 min-w-0 flex-1 truncate cursor-pointer"
-            title={subLabel ? `${label}: "${subLabel}" (Kopyalamak için tıklayın)` : `${label} (Kopyalamak için tıklayın)`}
-          >
-            {emojiContent ? (
-              <span className="text-sm shrink-0 leading-none">{emojiContent}</span>
-            ) : (
-              <Icon className="w-3.5 h-3.5 shrink-0" style={iconColor ? { color: iconColor } : undefined} />
-            )}
-            <div className="min-w-0 flex-1 truncate">
-              <span className="font-medium text-foreground truncate block">{label}</span>
-              {subLabel && (
-                <span className="text-[10px] text-muted-foreground truncate block leading-tight opacity-80">
-                  {subLabel}
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0 ml-1 transition-opacity">
-        {/* Copy Quick Button */}
-        {(filterType === "sticker" || filterType === "phrase") && (
-          <button
-            type="button"
-            onClick={handleCopyText}
-            className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
-            title="Metni Kopyala"
-          >
-            <Copy className="w-3 h-3" />
-          </button>
-        )}
-
-        {/* Move to Group Dropdown Menu */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
-              title="Gruba Taşı"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Folder className="w-3 h-3" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48 text-xs">
-            <DropdownMenuLabel className="text-[11px] font-semibold text-muted-foreground">
-              Gruba Taşı
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {groups.length === 0 ? (
-              <div className="p-2 text-center text-muted-foreground text-[11px] italic">
-                Henüz grup yok
-              </div>
-            ) : (
-              groups.map((g) => (
-                <DropdownMenuItem
-                  key={g.group_id}
-                  onClick={() => onMoveToGroup(g.group_id)}
-                  className={`flex items-center gap-2 cursor-pointer ${
-                    groupId === g.group_id ? "font-bold text-primary bg-primary/10" : ""
-                  }`}
-                >
-                  <Folder
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={g.color ? { color: g.color } : { color: "hsl(var(--primary))" }}
-                  />
-                  <span className="truncate">{g.name}</span>
-                  {groupId === g.group_id && <Check className="w-3 h-3 ml-auto text-primary" />}
-                </DropdownMenuItem>
-              ))
-            )}
-            {groupId && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => onMoveToGroup(null)}
-                  className="text-muted-foreground hover:text-foreground cursor-pointer flex items-center gap-1.5"
-                >
-                  <ArrowRightLeft className="w-3 h-3" /> Gruptan Çıkar (Serbest Bırak)
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {filterType === "tag" ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onOpenSettings?.();
-            }}
-            className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
-            title="Etiket Ayarları"
-            data-testid={`${testIdPrefix}-settings`}
-          >
-            <Settings className="w-3 h-3" />
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setEditing(true);
-              }}
-              className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
-              title="Düzenle"
-              data-testid={`${testIdPrefix}-edit`}
-            >
-              <Pencil className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={handleDelete}
-              className="text-muted-foreground hover:text-destructive p-1 rounded hover:bg-background/80 transition-colors cursor-pointer"
-              title="Sil"
-              data-testid={`${testIdPrefix}-delete`}
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
 
 // Popular Emojis quick palette
 const QUICK_EMOJIS = [
@@ -453,6 +43,14 @@ const QUICK_EMOJIS = [
   "🎯", "📝", "🏆", "👍", "🧠", "⚡", "🔔", "💎", "📅", "🏷️",
   "🌟", "✨", "🎨", "💼", "📚", "🌍", "✈️", "🍕", "🎵", "💰"
 ];
+
+const EMPTY_TEXT: Record<SidebarTab, string> = {
+  tags: "Henüz etiket eklenmemiş (#etiket)",
+  people: "Henüz kişi eklenmemiş (@kişi)",
+  locations: "Henüz kayıtlı konum yok",
+  stickers: "Henüz emoji eklenmemiş",
+  phrases: "Henüz cümle eklenmemiş",
+};
 
 interface SidebarProps {
   tags: Tag[];
@@ -519,6 +117,20 @@ export default function Sidebar({
 
   // Location Picker Modal for adding location
   const [locPickerOpen, setLocPickerOpen] = useState(false);
+
+  const [settingsItem, setSettingsItem] = useState<SidebarItemRef | null>(null);
+
+  // Notes per tag, person and place; read again whenever the page reloads its lists
+  const [counts, setCounts] = useState<ItemNoteCounts | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchItemCounts()
+      .then((c) => live && setCounts(c))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [tags, people, locations]);
 
   // Tag Settings Modal state (edit/delete/type/custom field, or create new tag)
   const [tagSettingsOpen, setTagSettingsOpen] = useState(false);
@@ -638,39 +250,6 @@ export default function Sidebar({
     }
   };
 
-  // Tags actions
-  const handleRenameTag = async (tagId: string, newName: string) => {
-    await api.put(`/tags/${tagId}`, { name: newName });
-    onChange?.();
-  };
-
-  const handleDeleteTag = async (tagId: string) => {
-    await api.delete(`/tags/${tagId}`);
-    onChange?.();
-  };
-
-  // People actions
-  const handleRenamePerson = async (personId: string, newName: string) => {
-    await api.put(`/people/${personId}`, { name: newName });
-    onChange?.();
-  };
-
-  const handleDeletePerson = async (personId: string) => {
-    await api.delete(`/people/${personId}`);
-    onChange?.();
-  };
-
-  // Locations actions
-  const handleRenameLocation = async (locId: string, newName: string) => {
-    await api.put(`/locations/${locId}`, { name: newName });
-    onChange?.();
-  };
-
-  const handleDeleteLocation = async (locId: string) => {
-    await api.delete(`/locations/${locId}`);
-    onChange?.();
-  };
-
   // Stickers actions
   const handleCreateSticker = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -697,21 +276,6 @@ export default function Sidebar({
     } finally {
       setIsSavingSticker(false);
     }
-  };
-
-  const handleUpdateSticker = async (stickerId: string, newName: string, newContent?: string) => {
-    await api.put(`/stickers/${stickerId}`, {
-      name: newName,
-      ...(newContent ? { content: newContent } : {}),
-    });
-    fetchStickersAndPhrases();
-    onChange?.();
-  };
-
-  const handleDeleteSticker = async (stickerId: string) => {
-    await api.delete(`/stickers/${stickerId}`);
-    fetchStickersAndPhrases();
-    onChange?.();
   };
 
   // Phrases actions
@@ -745,32 +309,35 @@ export default function Sidebar({
     }
   };
 
-  const handleUpdatePhrase = async (phraseId: string, newName: string, newPhraseText?: string) => {
-    await api.put(`/phrases/${phraseId}`, {
-      name: newName,
-      ...(newPhraseText ? { phrase: newPhraseText } : {}),
-    });
-    fetchStickersAndPhrases();
-    onChange?.();
-  };
-
-  const handleDeletePhrase = async (phraseId: string) => {
-    await api.delete(`/phrases/${phraseId}`);
-    fetchStickersAndPhrases();
-    onChange?.();
-  };
-
-  // Filtering
+  // Items of the open tab. Archived ones leave the list, but a search finds them.
   const q = filterQuery.toLowerCase().trim();
-  const filteredTags = tags.filter((t) => !q || t.name.toLowerCase().includes(q));
-  const filteredPeople = people.filter((p) => !q || p.name.toLowerCase().includes(q));
-  const filteredLocations = locations.filter((l) => !q || l.name.toLowerCase().includes(q));
-  const filteredStickers = stickersList.filter(
-    (s) => !q || s.name.toLowerCase().includes(q) || s.content.toLowerCase().includes(q)
-  );
-  const filteredPhrases = phrasesList.filter(
-    (p) => !q || p.name.toLowerCase().includes(q) || p.phrase.toLowerCase().includes(q)
-  );
+  const items: SidebarRowItem[] =
+    activeTab === "tags"
+      ? tags.map((t) => ({ kind: "tag", id: t.tag_id, name: t.name, groupId: t.group_id, archived: t.archived, tag: t, noteCount: counts ? counts.tags[t.name.toLowerCase()] || 0 : undefined }))
+      : activeTab === "people"
+      ? people.map((p) => ({ kind: "person", id: p.person_id, name: p.name, groupId: p.group_id, archived: p.archived, noteCount: counts ? counts.people[p.name.toLowerCase()] || 0 : undefined }))
+      : activeTab === "locations"
+      ? locations.map((l) => ({ kind: "location", id: l.location_id, name: l.name, groupId: l.group_id, archived: l.archived, noteCount: counts ? counts.locations[l.location_id] || 0 : undefined }))
+      : activeTab === "stickers"
+      ? stickersList.map((s) => ({ kind: "sticker", id: s.sticker_id, name: s.name, detail: s.content, groupId: s.group_id, archived: s.archived }))
+      : phrasesList.map((p) => ({ kind: "phrase", id: p.phrase_id, name: p.name, detail: p.phrase, groupId: p.group_id, archived: p.archived }));
+  const matching = items.filter((i) => !q || i.name.toLowerCase().includes(q) || (i.detail || "").toLowerCase().includes(q));
+  const visibleItems = matching.filter((i) => !i.archived);
+  const archivedMatches = q ? matching.filter((i) => i.archived) : [];
+
+  const openSettings = (item: SidebarRowItem) => {
+    if (item.kind === "tag") {
+      setActiveSettingsTag(item.tag || null);
+      setTagSettingsOpen(true);
+    } else {
+      setSettingsItem({ ...item, kind: item.kind });
+    }
+  };
+  const renderRow = (item: SidebarRowItem) => <SidebarItemRow key={item.id} item={item} onOpenSettings={() => openSettings(item)} />;
+  const refresh = () => {
+    onChange?.();
+    fetchStickersAndPhrases();
+  };
 
   // Current tab's groups
   const tabGroups = groups.filter((g) => g.type === activeTab);
@@ -782,6 +349,9 @@ export default function Sidebar({
         return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
       })
     : tabGroups;
+
+  // Items whose group is gone are shown as ungrouped
+  const ungroupedItems = visibleItems.filter((i) => !i.groupId || !currentGroups.some((g) => g.group_id === i.groupId));
 
   /** Moves a group before or after another and saves the new order. */
   const moveGroup = async (dragId: string, targetId: string, after: boolean) => {
@@ -1072,115 +642,8 @@ export default function Sidebar({
           const isDragOver = dragOverGroupId === group.group_id;
 
           // Filter items belonging to this group
-          let groupItems: React.ReactNode = null;
-          let count = 0;
-
-          if (activeTab === "tags") {
-            const items = filteredTags.filter((t) => t.group_id === group.group_id);
-            count = items.length;
-            groupItems = items.map((tag) => (
-              <EditableRow
-                key={tag.tag_id}
-                icon={Hash}
-                label={tag.name}
-                to={tagPath(tag)}
-                filterType="tag"
-                filterValue={tag.name}
-                itemId={tag.tag_id}
-                groupId={group.group_id}
-                groups={currentGroups}
-                tagObj={tag}
-                onOpenSettings={() => {
-                  setActiveSettingsTag(tag);
-                  setTagSettingsOpen(true);
-                }}
-                onRename={(newName) => handleRenameTag(tag.tag_id, newName)}
-                onDelete={() => handleDeleteTag(tag.tag_id)}
-                onMoveToGroup={(tId) => handleMoveItemToGroup(tag.tag_id, "tag", tId)}
-                testIdPrefix={`tag-${tag.name}`}
-              />
-            ));
-          } else if (activeTab === "people") {
-            const items = filteredPeople.filter((p) => p.group_id === group.group_id);
-            count = items.length;
-            groupItems = items.map((p) => (
-              <EditableRow
-                key={p.person_id}
-                icon={Users}
-                label={p.name}
-                to={`/person/${encodeURIComponent(p.name)}`}
-                filterType="person"
-                filterValue={p.name}
-                itemId={p.person_id}
-                groupId={group.group_id}
-                groups={currentGroups}
-                onRename={(newName) => handleRenamePerson(p.person_id, newName)}
-                onDelete={() => handleDeletePerson(p.person_id)}
-                onMoveToGroup={(tId) => handleMoveItemToGroup(p.person_id, "person", tId)}
-                testIdPrefix={`person-${p.name}`}
-              />
-            ));
-          } else if (activeTab === "locations") {
-            const items = filteredLocations.filter((l) => l.group_id === group.group_id);
-            count = items.length;
-            groupItems = items.map((loc) => (
-              <EditableRow
-                key={loc.location_id}
-                icon={MapPin}
-                label={loc.name}
-                to={`/location/${loc.location_id}`}
-                filterType="location"
-                filterValue={loc.location_id}
-                itemId={loc.location_id}
-                groupId={group.group_id}
-                groups={currentGroups}
-                onRename={(newName) => handleRenameLocation(loc.location_id, newName)}
-                onDelete={() => handleDeleteLocation(loc.location_id)}
-                onMoveToGroup={(tId) => handleMoveItemToGroup(loc.location_id, "location", tId)}
-                testIdPrefix={`location-${loc.location_id}`}
-              />
-            ));
-          } else if (activeTab === "stickers") {
-            const items = filteredStickers.filter((s) => s.group_id === group.group_id);
-            count = items.length;
-            groupItems = items.map((stk) => (
-              <EditableRow
-                key={stk.sticker_id}
-                icon={Smile}
-                emojiContent={stk.content}
-                label={stk.name}
-                filterType="sticker"
-                filterValue={stk.content}
-                itemId={stk.sticker_id}
-                groupId={group.group_id}
-                groups={currentGroups}
-                onRename={(newName, newContent) => handleUpdateSticker(stk.sticker_id, newName, newContent)}
-                onDelete={() => handleDeleteSticker(stk.sticker_id)}
-                onMoveToGroup={(tId) => handleMoveItemToGroup(stk.sticker_id, "sticker", tId)}
-                testIdPrefix={`sticker-${stk.sticker_id}`}
-              />
-            ));
-          } else if (activeTab === "phrases") {
-            const items = filteredPhrases.filter((p) => p.group_id === group.group_id);
-            count = items.length;
-            groupItems = items.map((phr) => (
-              <EditableRow
-                key={phr.phrase_id}
-                icon={MessageSquareQuote}
-                label={phr.name}
-                subLabel={phr.phrase}
-                filterType="phrase"
-                filterValue={phr.name}
-                itemId={phr.phrase_id}
-                groupId={group.group_id}
-                groups={currentGroups}
-                onRename={(newName, newPhraseText) => handleUpdatePhrase(phr.phrase_id, newName, newPhraseText)}
-                onDelete={() => handleDeletePhrase(phr.phrase_id)}
-                onMoveToGroup={(tId) => handleMoveItemToGroup(phr.phrase_id, "phrase", tId)}
-                testIdPrefix={`phrase-${phr.phrase_id}`}
-              />
-            ));
-          }
+          const groupItems = visibleItems.filter((i) => i.groupId === group.group_id);
+          const count = groupItems.length;
 
           return (
             <div
@@ -1328,7 +791,7 @@ export default function Sidebar({
                       Öğeleri buraya sürükleyin
                     </div>
                   ) : (
-                    groupItems
+                    groupItems.map(renderRow)
                   )}
                 </div>
               )}
@@ -1358,177 +821,32 @@ export default function Sidebar({
             </div>
           )}
 
-          {/* Tags Tab Ungrouped */}
-          {activeTab === "tags" && (
-            <div>
-              {filteredTags.filter((t) => !t.group_id).length === 0 && currentGroups.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground/70 italic">
-                  {filterQuery ? "Eşleşen etiket bulunamadı." : "Henüz etiket eklenmemiş (#etiket)"}
-                </div>
-              ) : (
-                filteredTags
-                  .filter((t) => !t.group_id)
-                  .map((tag) => (
-                    <EditableRow
-                      key={tag.tag_id}
-                      icon={Hash}
-                      label={tag.name}
-                      to={tagPath(tag)}
-                      filterType="tag"
-                      filterValue={tag.name}
-                      itemId={tag.tag_id}
-                      groups={currentGroups}
-                      tagObj={tag}
-                      onOpenSettings={() => {
-                        setActiveSettingsTag(tag);
-                        setTagSettingsOpen(true);
-                      }}
-                      onRename={(newName) => handleRenameTag(tag.tag_id, newName)}
-                      onDelete={() => handleDeleteTag(tag.tag_id)}
-                      onMoveToGroup={(tId) => handleMoveItemToGroup(tag.tag_id, "tag", tId)}
-                      testIdPrefix={`tag-${tag.name}`}
-                    />
-                  ))
+          {ungroupedItems.length > 0 ? (
+            ungroupedItems.map(renderRow)
+          ) : currentGroups.length === 0 && archivedMatches.length === 0 ? (
+            <div className="space-y-2 py-8 text-center text-xs italic text-muted-foreground/70">
+              <p>{q ? "Eşleşen öğe bulunamadı." : EMPTY_TEXT[activeTab]}</p>
+              {!q && (activeTab === "stickers" || activeTab === "phrases") && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => (activeTab === "stickers" ? setStickerModalOpen(true) : setPhraseModalOpen(true))}
+                  className="h-7 gap-1 text-xs not-italic"
+                >
+                  <Plus className="h-3.5 w-3.5" /> {activeTab === "stickers" ? "Emoji ekle" : "Cümle ekle"}
+                </Button>
               )}
             </div>
-          )}
-
-          {/* People Tab Ungrouped */}
-          {activeTab === "people" && (
-            <div>
-              {filteredPeople.filter((p) => !p.group_id).length === 0 && currentGroups.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground/70 italic">
-                  {filterQuery ? "Eşleşen kişi bulunamadı." : "Henüz kişi eklenmemiş (@kisi)"}
-                </div>
-              ) : (
-                filteredPeople
-                  .filter((p) => !p.group_id)
-                  .map((p) => (
-                    <EditableRow
-                      key={p.person_id}
-                      icon={Users}
-                      label={p.name}
-                      to={`/person/${encodeURIComponent(p.name)}`}
-                      filterType="person"
-                      filterValue={p.name}
-                      itemId={p.person_id}
-                      groups={currentGroups}
-                      onRename={(newName) => handleRenamePerson(p.person_id, newName)}
-                      onDelete={() => handleDeletePerson(p.person_id)}
-                      onMoveToGroup={(tId) => handleMoveItemToGroup(p.person_id, "person", tId)}
-                      testIdPrefix={`person-${p.name}`}
-                    />
-                  ))
-              )}
-            </div>
-          )}
-
-          {/* Locations Tab Ungrouped */}
-          {activeTab === "locations" && (
-            <div>
-              {filteredLocations.filter((l) => !l.group_id).length === 0 && currentGroups.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground/70 italic">
-                  {filterQuery ? "Eşleşen konum bulunamadı." : "Henüz kayıtlı konum yok"}
-                </div>
-              ) : (
-                filteredLocations
-                  .filter((l) => !l.group_id)
-                  .map((loc) => (
-                    <EditableRow
-                      key={loc.location_id}
-                      icon={MapPin}
-                      label={loc.name}
-                      to={`/location/${loc.location_id}`}
-                      filterType="location"
-                      filterValue={loc.location_id}
-                      itemId={loc.location_id}
-                      groups={currentGroups}
-                      onRename={(newName) => handleRenameLocation(loc.location_id, newName)}
-                      onDelete={() => handleDeleteLocation(loc.location_id)}
-                      onMoveToGroup={(tId) => handleMoveItemToGroup(loc.location_id, "location", tId)}
-                      testIdPrefix={`location-${loc.location_id}`}
-                    />
-                  ))
-              )}
-            </div>
-          )}
-
-          {/* Stickers Tab Ungrouped */}
-          {activeTab === "stickers" && (
-            <div>
-              {filteredStickers.filter((s) => !s.group_id).length === 0 && currentGroups.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground/70 italic space-y-2">
-                  <p>{filterQuery ? "Eşleşen sticker/emoji bulunamadı." : "Henüz sticker veya emoji eklenmemiş"}</p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setStickerModalOpen(true)}
-                    className="text-xs h-7 gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-amber-500" /> Sticker Ekle
-                  </Button>
-                </div>
-              ) : (
-                filteredStickers
-                  .filter((s) => !s.group_id)
-                  .map((stk) => (
-                    <EditableRow
-                      key={stk.sticker_id}
-                      icon={Smile}
-                      emojiContent={stk.content}
-                      label={stk.name}
-                      filterType="sticker"
-                      filterValue={stk.content}
-                      itemId={stk.sticker_id}
-                      groups={currentGroups}
-                      onRename={(newName, newContent) => handleUpdateSticker(stk.sticker_id, newName, newContent)}
-                      onDelete={() => handleDeleteSticker(stk.sticker_id)}
-                      onMoveToGroup={(tId) => handleMoveItemToGroup(stk.sticker_id, "sticker", tId)}
-                      testIdPrefix={`sticker-${stk.sticker_id}`}
-                    />
-                  ))
-              )}
-            </div>
-          )}
-
-          {/* Phrases Tab Ungrouped */}
-          {activeTab === "phrases" && (
-            <div>
-              {filteredPhrases.filter((p) => !p.group_id).length === 0 && currentGroups.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground/70 italic space-y-2">
-                  <p>{filterQuery ? "Eşleşen cümle bulunamadı." : "Henüz cümle veya şablon eklenmemiş"}</p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setPhraseModalOpen(true)}
-                    className="text-xs h-7 gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-violet-500" /> Cümle Ekle
-                  </Button>
-                </div>
-              ) : (
-                filteredPhrases
-                  .filter((p) => !p.group_id)
-                  .map((phr) => (
-                    <EditableRow
-                      key={phr.phrase_id}
-                      icon={MessageSquareQuote}
-                      label={phr.name}
-                      subLabel={phr.phrase}
-                      filterType="phrase"
-                      filterValue={phr.name}
-                      itemId={phr.phrase_id}
-                      groups={currentGroups}
-                      onRename={(newName, newPhraseText) => handleUpdatePhrase(phr.phrase_id, newName, newPhraseText)}
-                      onDelete={() => handleDeletePhrase(phr.phrase_id)}
-                      onMoveToGroup={(tId) => handleMoveItemToGroup(phr.phrase_id, "phrase", tId)}
-                      testIdPrefix={`phrase-${phr.phrase_id}`}
-                    />
-                  ))
-              )}
-            </div>
-          )}
+          ) : null}
         </div>
+
+        {/* Archived items that match the search: they can still be dragged onto a note */}
+        {archivedMatches.length > 0 && (
+          <div className="p-1" data-testid="sidebar-archived-matches">
+            <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground/80">Arşivden</div>
+            {archivedMatches.map(renderRow)}
+          </div>
+        )}
       </div>
 
       {/* Tip footer */}
@@ -1728,13 +1046,13 @@ export default function Sidebar({
         open={tagSettingsOpen}
         onOpenChange={setTagSettingsOpen}
         tag={activeSettingsTag}
-        onSaved={() => {
-          onChange?.();
-        }}
-        onDeleted={() => {
-          onChange?.();
-        }}
+        groups={groups}
+        onSaved={refresh}
+        onRemoved={refresh}
       />
+
+      {/* Settings of people, places, emojis and phrases */}
+      <ItemSettingsDialog item={settingsItem} groups={groups} onClose={() => setSettingsItem(null)} onChanged={refresh} />
     </aside>
   );
 }

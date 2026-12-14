@@ -172,6 +172,20 @@ export function parseSidebarDragPayload(rawJson: string): SidebarDropItem | null
   }
 }
 
+type DragEventLike = { dataTransfer: DataTransfer | null };
+
+/** A side bar item (not a file or a link) is being dragged. */
+export function isSidebarDragEvent(e: DragEventLike): boolean {
+  return Boolean(activeSidebarDragItem) || Array.from(e.dataTransfer?.types || []).includes("application/json");
+}
+
+/** The side bar item of a drop event, or null when something else was dropped. Ends the drag. */
+export function takeDroppedSidebarItem(e: DragEventLike): SidebarDropItem | null {
+  const item = parseSidebarDragPayload(e.dataTransfer?.getData("application/json") || "") || activeSidebarDragItem;
+  activeSidebarDragItem = null;
+  return item;
+}
+
 let idCounter = 0;
 export function blokBlockId(prefix = "blk"): string {
   idCounter = (idCounter + 1) % 100000;

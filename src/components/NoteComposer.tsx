@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import LocationOptions from "@/components/LocationOptions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MapPin, Plus, X, Boxes, SlidersHorizontal, ChevronDown, ChevronUp } from "lucide-react";
@@ -395,11 +396,7 @@ export default function NoteComposer({
               data-testid="composer-location-select"
             >
               <option value="">— önceki konum —</option>
-              {locations.map((l) => (
-                <option key={l.location_id} value={l.location_id}>
-                  {l.name}
-                </option>
-              ))}
+              <LocationOptions locations={locations} />
             </select>
           )}
 

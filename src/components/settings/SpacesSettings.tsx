@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import ArchivedItemsSettings from "@/components/settings/ArchivedItemsSettings";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { formatApiError } from "@/lib/api";
 import { SPACE_COLORS } from "@/lib/activeSpace";
@@ -302,6 +303,8 @@ export default function SpacesSettings() {
           </ul>
         </div>
       )}
+
+      <ArchivedItemsSettings spaces={spaces} />
     </div>
   );
 }

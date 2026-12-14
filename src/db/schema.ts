@@ -105,6 +105,8 @@ export const people = pgTable('people', {
   userId: text('user_id').references(() => users.userId, { onDelete: 'cascade' }).notNull(),
   name: text('name').notNull(),
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
+  /** Hidden from the side bar; still found when adding to a note. */
+  archived: boolean('archived').default(false).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -116,6 +118,8 @@ export const locations = pgTable('locations', {
   lat: doublePrecision('lat').notNull(),
   lng: doublePrecision('lng').notNull(),
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
+  /** Hidden from the side bar; still found when adding to a note. */
+  archived: boolean('archived').default(false).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -129,6 +133,8 @@ export const stickers = pgTable('stickers', {
   content: text('content').notNull(),
   type: text('type').default('emoji').notNull(), // 'emoji' | 'icon' | 'sticker'
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
+  /** Hidden from the side bar; still found when adding to a note. */
+  archived: boolean('archived').default(false).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -141,6 +147,8 @@ export const phrases = pgTable('phrases', {
   name: text('name').notNull(),
   phrase: text('phrase').notNull(),
   groupId: text('group_id').references(() => itemGroups.groupId, { onDelete: 'set null' }),
+  /** Hidden from the side bar; still found when adding to a note. */
+  archived: boolean('archived').default(false).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -679,4 +687,15 @@ export const auditLogs = pgTable('audit_logs', {
   targetId: text('target_id'),
   details: jsonb('details').$type<Record<string, unknown>>().default({}).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** Web links found in notes and whether they still open (server/services/linkHealth.ts). */
+export const linkChecks = pgTable('link_checks', {
+  url: text('url').primaryKey(),
+  state: text('state').default('ok').notNull(), // ok | dead
+  reason: text('reason'),
+  fails: integer('fails').default(0).notNull(),
+  checkedAt: timestamp('checked_at'),
+  checkAfter: timestamp('check_after').defaultNow().notNull(),
+  seenAt: timestamp('seen_at').defaultNow().notNull(),
 });

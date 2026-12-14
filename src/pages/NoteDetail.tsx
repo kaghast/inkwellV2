@@ -1,3 +1,4 @@
+import LocationOptions from "@/components/LocationOptions";
 import NoteAiPanel from "@/components/NoteAiPanel";
 import ObjectRelationsPanel from "@/components/ObjectRelationsPanel";
 import React, { useEffect, useState, useMemo, useCallback } from "react";
@@ -909,11 +910,7 @@ export default function NoteDetail() {
                     className="bg-secondary border border-border text-xs rounded-sm px-2 py-1 font-mono"
                   >
                     <option value="">— konum yok —</option>
-                    {locations.map((l) => (
-                      <option key={l.location_id} value={l.location_id}>
-                        {l.name}
-                      </option>
-                    ))}
+                    <LocationOptions locations={locations} />
                   </select>
                 )}
               </div>

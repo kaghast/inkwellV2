@@ -1,13 +1,13 @@
 # Inkwell — Markdown Destekli Not & Günlük Uygulaması
 
-Düşüncelerinizi mürekkep gibi kâğıda dökün. Markdown destekli, `#etiket` / `@kişi` otomatik tamamlama, konum bilgisi (Leaflet harita), hatırlatıcılar, takvim ve Google OAuth 2.0 kimlik doğrulama ile tam özellikli modern not alma uygulaması.
+Düşüncelerinizi mürekkep gibi kâğıda dökün. Markdown destekli, `#etiket` / `@kişi` otomatik tamamlama, konum bilgisi (Google Haritalar), hatırlatıcılar, takvim ve Google OAuth 2.0 kimlik doğrulama ile tam özellikli modern not alma uygulaması.
 
 ---
 
 ## 🛠️ Teknik Yığın
 
 - **Full-Stack Runtime**: Node.js 20+ / TypeScript / Express
-- **Frontend**: React 18 / Vite / Tailwind CSS / Lucide Icons / Leaflet
+- **Frontend**: React 18 / Vite / Tailwind CSS / Lucide Icons / Google Haritalar
 - **Authentication**: JWT (HttpOnly Cookies) + Google OAuth 2.0 (Google Sign-In)
 - **Paket Yöneticisi & Build**: npm / Vite / Docker
 

@@ -413,6 +413,31 @@ const DDL_STEPS: Array<{ id: string; statements: string[] }> = [
        WHERE s.started_at IS NULL`,
     ],
   },
+  {
+    id: "2026_12_14_022_link_checks",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS link_checks (
+        url TEXT PRIMARY KEY,
+        state TEXT NOT NULL DEFAULT 'ok',
+        reason TEXT,
+        fails INTEGER NOT NULL DEFAULT 0,
+        checked_at TIMESTAMP,
+        check_after TIMESTAMP NOT NULL DEFAULT now(),
+        seen_at TIMESTAMP NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS link_checks_due_idx ON link_checks (check_after)`,
+    ],
+  },
+  {
+    // Side bar items can be archived (tags already had the column)
+    id: "2026_12_14_023_archived_items",
+    statements: [
+      `ALTER TABLE people ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE locations ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE stickers ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE phrases ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT false`,
+    ],
+  },
 ];
 
 function lit(value: string): string {

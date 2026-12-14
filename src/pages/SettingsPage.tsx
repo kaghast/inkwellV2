@@ -82,7 +82,7 @@ import {
 import { toast } from "sonner";
 import type { User } from "@/types";
 
-type SettingsTab = "appearance" | "spaces" | "note_types" | "templates" | "ai" | "billing" | "team" | "integrations" | "drive" | "import" | "export_import" | "account";
+type SettingsTab = "appearance" | "spaces" | "note_types" | "templates" | "ai" | "billing" | "team" | "integrations" | "drive" | "export_import" | "account";
 
 const FILTER_OPTIONS: { id: NoteDefaultFilter; label: string; desc: string; icon: any }[] = [
   {
@@ -130,7 +130,9 @@ export default function SettingsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const tabParam = (searchParams.get("tab") as SettingsTab) || "appearance";
+  // "import" is the old address of the import part, now in the same tab as the export
+  const tabName = searchParams.get("tab");
+  const tabParam = tabName === "import" ? "export_import" : (tabName as SettingsTab) || "appearance";
   const [activeTab, setActiveTab] = useState<SettingsTab>(tabParam);
   // Links inside settings (e.g. Ekip -> Paket ve Ödeme) change only the URL
   useEffect(() => setActiveTab(tabParam), [tabParam]);
@@ -357,6 +359,7 @@ export default function SettingsPage() {
         )
           ? "merge"
           : "replace";
+        if (mode === "replace" && !window.confirm("Mevcut notların, etiketlerin, kişilerin ve konumların SİLİNİP yerine yedek yüklenecek. Emin misin?")) return;
 
         setIsImportingLocal(true);
         const { data } = await api.post("/backup/import", { backup: parsed, mode });
@@ -546,20 +549,6 @@ export default function SettingsPage() {
             <Cloud className="w-4 h-4 shrink-0 text-sky-400" />
             <span className="truncate flex-1">Google Drive</span>
             {(driveToken || gdriveStatus?.connected) && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleTabChange("import")}
-            data-testid="settings-tab-import"
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-all text-left cursor-pointer ${
-              activeTab === "import"
-                ? "bg-primary text-primary-foreground font-semibold shadow-xs"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
-            }`}
-          >
-            <Upload className="w-4 h-4 shrink-0 text-sky-500" />
-            <span className="truncate flex-1">Veri içe aktar</span>
           </button>
 
           <button
@@ -1007,8 +996,6 @@ export default function SettingsPage() {
           )}
 
           {/* TAB 3: Yerel Dosya Dışa / İçe Aktar */}
-          {activeTab === "import" && <ImportSettings />}
-
           {activeTab === "export_import" && (
             <div className="space-y-8 animate-in fade-in duration-200">
               <div>
@@ -1073,6 +1060,11 @@ export default function SettingsPage() {
                     Desteklenen format: .json (Inkwell Backup Format v1.0)
                   </p>
                 </div>
+              </div>
+
+              {/* From other apps */}
+              <div className="border-t border-border/60 pt-6 space-y-4">
+                <ImportSettings />
               </div>
             </div>
           )}

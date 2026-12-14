@@ -8,6 +8,7 @@ import { JOURNAL_CHANGED } from "@/lib/workspaceApi";
 import { tagPath } from "@/lib/tagCollections";
 
 interface CollectionTag {
+  archived?: boolean;
   tag_id: string;
   name: string;
   color?: string | null;
@@ -25,7 +26,7 @@ export default function CollectionsPage() {
   const loadList = useCallback(() => {
     api
       .get<CollectionTag[]>("/tags", { params: { tag_type: "collection", with_counts: "1" } })
-      .then((r) => setTagList(Array.isArray(r.data) ? r.data : []))
+      .then((r) => setTagList(Array.isArray(r.data) ? r.data.filter((t) => !t.archived) : []))
       .catch(() => setTagList([]));
   }, []);
 

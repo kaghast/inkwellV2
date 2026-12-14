@@ -10,8 +10,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { FilterProvider, type FilterCtx } from "@/contexts/FilterContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { ALL_SPACES_ID } from "@/lib/activeSpace";
-import TypeIcon from "@/components/TypeIcon";
-import { BOOKMARK_TYPE_ID, IMAGE_TYPE_ID, MEDIA_TYPE_IDS, isMediaType } from "@/lib/objectTypes";
+import { BOOKMARK_TYPE_ID, IMAGE_TYPE_ID, isMediaType } from "@/lib/objectTypes";
 import { useAreas } from "@/components/areas/useAreas";
 import { areaColor, areaMap, areaPath, buildAreaTree, flattenTree } from "@/lib/areas";
 import {
@@ -415,43 +414,6 @@ export default function AllNotes() {
               )}
             </div>
 
-            {/* Bookmarks and pictures: one tap each */}
-            <div className="flex flex-wrap items-center gap-1.5" data-testid="all-notes-media-filter">
-              {noteTypes
-                .filter((nt) => MEDIA_TYPE_IDS.includes(nt.type_id))
-                .map((nt) => {
-                  const on = selectedNoteType === nt.type_id;
-                  return (
-                    <button
-                      key={nt.type_id}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => setSelectedNoteType(on ? null : nt.type_id)}
-                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted"}`}
-                      data-testid={`media-filter-${nt.type_id}`}
-                    >
-                      <TypeIcon icon={nt.icon} color={on ? null : nt.color} /> {nt.name}
-                    </button>
-                  );
-                })}
-              {selectedNoteType === BOOKMARK_TYPE_ID && (
-                <div className="ml-auto flex rounded-lg border border-border p-0.5" role="group" aria-label="Yer imi görünümü">
-                  {([["list", "Liste", List], ["grid", "Kart", LayoutGrid]] as const).map(([k, label, Icon]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={bookmarkLayout === k}
-                      onClick={() => pickBookmarkLayout(k)}
-                      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium ${bookmarkLayout === k ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                      data-testid={`bookmark-layout-${k}`}
-                    >
-                      <Icon className="h-3.5 w-3.5" /> {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             {/* Quick Type & Tag Filter Row */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
               <span className="text-[11px] font-medium text-muted-foreground shrink-0 mr-1 flex items-center gap-1">
@@ -570,6 +532,23 @@ export default function AllNotes() {
                 >
                   Filtreleri Temizle ({activeFilterCount})
                 </button>
+              )}
+
+              {selectedNoteType === BOOKMARK_TYPE_ID && (
+                <div className="ml-auto flex shrink-0 rounded-lg border border-border p-0.5" role="group" aria-label="Yer imi görünümü">
+                  {([["list", "Liste", List], ["grid", "Kart", LayoutGrid]] as const).map(([k, label, Icon]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={bookmarkLayout === k}
+                      onClick={() => pickBookmarkLayout(k)}
+                      className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium ${bookmarkLayout === k ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                      data-testid={`bookmark-layout-${k}`}
+                    >
+                      <Icon className="h-3.5 w-3.5" /> {label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           </div>

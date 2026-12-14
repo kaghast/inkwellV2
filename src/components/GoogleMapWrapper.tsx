@@ -1,18 +1,7 @@
-import React, { useState, useEffect, useRef } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import { APIProvider, Map, AdvancedMarker, Pin, InfoWindow, useMap } from "@vis.gl/react-google-maps";
-import { DARK_MAP_STYLES, LIGHT_MAP_STYLES } from "@/lib/mapThemes";
-import type { LocationItem } from "@/types";
+import React, { useState, useEffect } from "react";
+import { APIProvider, Map, AdvancedMarker, useMap } from "@vis.gl/react-google-maps";
+import { embedUrl, useMapsKey } from "@/lib/googleMaps";
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
-
-export const GOOGLE_MAPS_API_KEY =
-  process.env.GOOGLE_MAPS_PLATFORM_KEY ||
-  (import.meta as any).env?.VITE_GOOGLE_MAPS_PLATFORM_KEY ||
-  (globalThis as any).GOOGLE_MAPS_PLATFORM_KEY ||
-  "";
-
-export const hasValidKey = Boolean(GOOGLE_MAPS_API_KEY) && GOOGLE_MAPS_API_KEY !== "YOUR_API_KEY";
 
 export type MapMaskTheme = "auto" | "dark" | "light" | "paper" | "standard" | "satellite";
 
@@ -25,14 +14,8 @@ export interface GoogleMapWrapperProps {
   onMapClick?: (coords: { lat: number; lng: number }) => void;
   maskTheme?: MapMaskTheme;
   interactive?: boolean;
-  locations?: LocationItem[];
-  selectedLocationId?: string | null;
-  onSelectLocation?: (id: string) => void;
+  gestureHandling?: "greedy" | "cooperative" | "none";
   currentLocation?: { lat: number; lng: number } | null;
-  draggableMarker?: {
-    position: { lat: number; lng: number };
-    onDragEnd: (coords: { lat: number; lng: number }) => void;
-  };
 }
 
 function MapCenterController({ center, zoom }: { center: { lat: number; lng: number }; zoom?: number }) {
@@ -46,228 +29,16 @@ function MapCenterController({ center, zoom }: { center: { lat: number; lng: num
   return null;
 }
 
-function LeafletMapFallback({
-  center,
-  zoom = 12,
-  className = "",
-  style,
-  onMapClick,
-  maskTheme = "auto",
-  interactive = true,
-  locations = [],
-  selectedLocationId,
-  onSelectLocation,
-  draggableMarker,
-  currentLocation,
-}: GoogleMapWrapperProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const markersLayerRef = useRef<L.LayerGroup | null>(null);
-
-  // Keyless tile sources only. CARTO basemaps now require an API key and serve
-  // "API KEY REQUIRED" placeholder tiles, so all street themes use OpenStreetMap
-  // and the look (dark / paper / muted) is applied with CSS filters in index.css.
-  const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-  const OSM_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
-  let tileUrl = OSM_URL;
-  let tileAttribution = OSM_ATTRIBUTION;
-  let tileClass = "";
-  if (maskTheme === "satellite") {
-    tileUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-    tileAttribution = "Tiles &copy; Esri";
-    tileClass = "tile-satellite";
-  } else if (maskTheme === "standard") {
-    tileClass = "tile-standard";
-  } else if (maskTheme === "paper" || maskTheme === "light") {
-    // "light" is shown in the UI as "Sıcak Parşömen" (warm parchment)
-    tileClass = "tile-paper";
-  } else if (maskTheme === "dark") {
-    tileClass = "tile-force-dark";
-  }
-  // "auto" follows the app theme through the `.dark .leaflet-tile` rule.
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-    if (mapRef.current) {
-      mapRef.current.remove();
-    }
-
-    const map = L.map(containerRef.current, {
-      center: [center.lat, center.lng],
-      zoom: zoom,
-      zoomControl: interactive,
-      dragging: interactive,
-      scrollWheelZoom: interactive,
-      attributionControl: true,
-    });
-    map.attributionControl.setPrefix(false);
-
-    L.tileLayer(tileUrl, {
-      maxZoom: 19,
-      className: tileClass,
-      attribution: tileAttribution,
-    }).addTo(map);
-
-    if (onMapClick) {
-      map.on("click", (e: L.LeafletMouseEvent) => {
-        onMapClick({ lat: e.latlng.lat, lng: e.latlng.lng });
-      });
-    }
-
-    const markersLayer = L.layerGroup().addTo(map);
-    markersLayerRef.current = markersLayer;
-    mapRef.current = map;
-
-    // Trigger invalidateSize to prevent blank rendering
-    const t1 = setTimeout(() => map.invalidateSize(), 50);
-    const t2 = setTimeout(() => map.invalidateSize(), 250);
-    const t3 = setTimeout(() => map.invalidateSize(), 600);
-
-    const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize();
-    });
-    if (containerRef.current) {
-      resizeObserver.observe(containerRef.current);
-    }
-
-    const handleResize = () => map.invalidateSize();
-    window.addEventListener("resize", handleResize);
-
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(t3);
-      resizeObserver.disconnect();
-      window.removeEventListener("resize", handleResize);
-      map.remove();
-      mapRef.current = null;
-      markersLayerRef.current = null;
-    };
-  }, [tileUrl, tileClass, interactive]);
-
-  useEffect(() => {
-    if (mapRef.current && center && typeof center.lat === "number" && typeof center.lng === "number") {
-      mapRef.current.panTo([center.lat, center.lng], { animate: true, duration: 0.5 });
-      if (zoom) mapRef.current.setZoom(zoom);
-      mapRef.current.invalidateSize();
-    }
-  }, [center.lat, center.lng, zoom]);
-
-  useEffect(() => {
-    if (!markersLayerRef.current || !mapRef.current) return;
-    markersLayerRef.current.clearLayers();
-
-    locations.forEach((loc) => {
-      const isSelected = selectedLocationId === loc.location_id;
-      const color = isSelected ? "#e11d48" : "#2563eb";
-
-      const customIcon = L.divIcon({
-        className: "custom-map-marker",
-        html: `
-          <div style="
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: ${isSelected ? "32px" : "26px"};
-            height: ${isSelected ? "32px" : "26px"};
-            background-color: ${color};
-            color: white;
-            border-radius: 50% 50% 50% 0;
-            transform: rotate(-45deg);
-            border: 2px solid white;
-            box-shadow: 0 4px 8px rgba(0,0,0,0.35);
-            cursor: pointer;
-            transition: all 0.2s ease;
-          ">
-            <div style="
-              width: 8px;
-              height: 8px;
-              background-color: white;
-              border-radius: 50%;
-              transform: rotate(45deg);
-            "></div>
-          </div>
-        `,
-        iconSize: [isSelected ? 32 : 26, isSelected ? 32 : 26],
-        iconAnchor: [isSelected ? 16 : 13, isSelected ? 32 : 26],
-      });
-
-      const marker = L.marker([Number(loc.lat), Number(loc.lng)], { icon: customIcon });
-      marker.bindTooltip(`<b>${loc.name}</b>`, { direction: "top", offset: [0, -20] });
-      marker.on("click", () => {
-        onSelectLocation?.(loc.location_id);
-      });
-      markersLayerRef.current?.addLayer(marker);
-    });
-
-    if (draggableMarker) {
-      const dragIcon = L.divIcon({
-        className: "custom-drag-marker",
-        html: `
-          <div style="
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 32px;
-            height: 32px;
-            background-color: #2563eb;
-            color: white;
-            border-radius: 50% 50% 50% 0;
-            transform: rotate(-45deg);
-            border: 2px solid white;
-            box-shadow: 0 4px 10px rgba(37,99,235,0.5);
-            cursor: grab;
-          ">
-            <div style="
-              width: 8px;
-              height: 8px;
-              background-color: white;
-              border-radius: 50%;
-              transform: rotate(45deg);
-            "></div>
-          </div>
-        `,
-        iconSize: [32, 32],
-        iconAnchor: [16, 32],
-      });
-
-      const dragMarker = L.marker([draggableMarker.position.lat, draggableMarker.position.lng], {
-        icon: dragIcon,
-        draggable: true,
-      });
-
-      dragMarker.on("dragend", () => {
-        const pos = dragMarker.getLatLng();
-        draggableMarker.onDragEnd({ lat: pos.lat, lng: pos.lng });
-      });
-
-      markersLayerRef.current?.addLayer(dragMarker);
-    }
-
-    // Render current GPS Location pulsing pin
-    if (currentLocation && typeof currentLocation.lat === "number" && typeof currentLocation.lng === "number") {
-      const userIcon = L.divIcon({
-        className: "current-user-gps-marker",
-        html: `
-          <div style="position: relative; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center;">
-            <div style="position: absolute; width: 100%; height: 100%; border-radius: 50%; background: #3b82f6; opacity: 0.75; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-            <div style="position: relative; width: 14px; height: 14px; border-radius: 50%; background: #2563eb; border: 2.5px solid #ffffff; box-shadow: 0 2px 6px rgba(0,0,0,0.4);"></div>
-          </div>
-        `,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11],
-      });
-      const userMarker = L.marker([currentLocation.lat, currentLocation.lng], { icon: userIcon, zIndexOffset: 1000 });
-      userMarker.bindTooltip("<b>📍 Mevcut Konumunuz</b>", { direction: "top", offset: [0, -12] });
-      markersLayerRef.current?.addLayer(userMarker);
-    }
-  }, [locations, selectedLocationId, draggableMarker, currentLocation, onSelectLocation]);
-
+/** Without a key (or when the script cannot load): Google's own embedded map, for looking only. */
+function EmbeddedMap({ center, zoom = 12, className = "", style, onMapClick }: GoogleMapWrapperProps) {
   return (
-    // Absolutely fill the (relative) parent: a percentage height does not resolve
-    // inside a flex-1 parent, which left the map stuck at its min-height.
-    <div className={`absolute inset-0 overflow-hidden ${className}`}>
-      <div ref={containerRef} style={{ position: "absolute", inset: 0, ...style }} />
+    <div className={`absolute inset-0 overflow-hidden ${className}`} style={style} data-testid="google-map-embed">
+      <iframe src={embedUrl(center.lat, center.lng, zoom)} title="Google Haritalar" className="h-full w-full border-0 bg-muted" loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
+      {onMapClick && (
+        <p className="absolute inset-x-2 top-2 z-10 rounded-md border border-border bg-background/95 px-3 py-1.5 text-[11px] text-muted-foreground shadow-sm">
+          Haritada tıklama, iğneler ve yer araması için Google Haritalar anahtarı (GOOGLE_MAPS_PLATFORM_KEY) gerekir.
+        </p>
+      )}
     </div>
   );
 }
@@ -283,7 +54,10 @@ export default function GoogleMapWrapper(props: GoogleMapWrapperProps) {
     maskTheme = "auto",
     interactive = true,
     currentLocation,
+    gestureHandling = "greedy",
   } = props;
+
+  const apiKey = useMapsKey();
 
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [gmapError, setGmapError] = useState(false);
@@ -298,9 +72,8 @@ export default function GoogleMapWrapper(props: GoogleMapWrapperProps) {
     return () => observer.disconnect();
   }, []);
 
-  if (!hasValidKey || gmapError) {
-    return <LeafletMapFallback {...props} />;
-  }
+  if (apiKey === null) return <div className={`absolute inset-0 bg-muted ${className}`} />;
+  if (!apiKey || gmapError) return <EmbeddedMap {...props} />;
 
   let mapTypeId = "roadmap";
   if (maskTheme === "satellite") {
@@ -310,10 +83,10 @@ export default function GoogleMapWrapper(props: GoogleMapWrapperProps) {
   return (
     <div className={`absolute inset-0 rounded-xl overflow-hidden ${className}`}>
       <APIProvider
-        apiKey={GOOGLE_MAPS_API_KEY}
+        apiKey={apiKey}
         version="weekly"
         onError={(err) => {
-          console.warn("[GoogleMaps] Failed loading Google Maps, falling back to OpenStreetMap:", err);
+          console.warn("[GoogleMaps] Failed loading Google Maps, showing the embedded map:", err);
           setGmapError(true);
         }}
       >
@@ -325,7 +98,7 @@ export default function GoogleMapWrapper(props: GoogleMapWrapperProps) {
           internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
           style={{ width: "100%", height: "100%", ...style }}
           disableDefaultUI={!interactive}
-          gestureHandling={interactive ? "greedy" : "none"}
+          gestureHandling={interactive ? gestureHandling : "none"}
           onClick={(e: MapMouseEvent) => {
             if (onMapClick && e.detail.latLng) {
               onMapClick(e.detail.latLng);

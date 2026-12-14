@@ -33,6 +33,7 @@ import { createWorkspaceRouter } from "./server/http/workspaceRoutes";
 import { migrateTimelogDurationsToDates, migrateTimelogTagsToNotes, retireCollectionNoteType, timelogReport } from "./server/services/reports";
 import { createSaasRouter } from "./server/http/saasRoutes";
 import { checkQuota } from "./server/services/billing";
+import { linkStatuses, startLinkChecks } from "./server/services/linkHealth";
 import { assignMediaTypes } from "./server/services/mediaTypes";
 import { mediaTypeAfterEdit, mediaTypeOf } from "./src/lib/mediaNotes";
 import { grantOwnerAdmin } from "./server/services/admin";
@@ -42,6 +43,7 @@ const needsWrite = (need: string) => need !== "read";
 const canWriteRole = (role: string, need: string) =>
   need === "delete" ? ["owner", "admin"].includes(role) : ["owner", "admin", "editor"].includes(role);
 import { initSecrets, encryptSecret, decryptSecret } from "./server/lib/secrets";
+import { archivedItems, itemNoteCounts } from "./server/services/sidebarItems";
 import { backfillPersonalWorkspaces, resolveTargetSpace, AccessError, resolveSpaceScope, isHomeSpace, itemSpaceFor, ALL_SPACES, ensurePersonalWorkspace } from "./server/services/workspaces";
 import { backfillWikilinkRelations, syncWikilinkRelations } from "./server/services/relations";
 import { configureCapture, recoverCaptures } from "./server/services/capture";
@@ -497,12 +499,14 @@ api.get("/backup/export", authMiddleware, async (req: AuthRequest, res: Response
           tag_id: t.tagId,
           name: t.name,
           group_id: t.groupId,
+          archived: Boolean(t.archived),
           created_at: t.createdAt.toISOString(),
         })),
         people: userPeople.map((p) => ({
           person_id: p.personId,
           name: p.name,
           group_id: p.groupId,
+          archived: Boolean(p.archived),
           created_at: p.createdAt.toISOString(),
         })),
         locations: userLocations.map((l) => ({
@@ -511,6 +515,7 @@ api.get("/backup/export", authMiddleware, async (req: AuthRequest, res: Response
           lat: l.lat,
           lng: l.lng,
           group_id: l.groupId,
+          archived: Boolean(l.archived),
           created_at: l.createdAt.toISOString(),
         })),
         groups: userGroups.map((g) => ({
@@ -652,6 +657,7 @@ api.post("/backup/import", authMiddleware, async (req: AuthRequest, res: Respons
           lat: l.lat,
           lng: l.lng,
           groupId: l.group_id || null,
+          archived: l.archived === true,
         });
       }
     }
@@ -667,6 +673,7 @@ api.post("/backup/import", authMiddleware, async (req: AuthRequest, res: Respons
           userId,
           name: cleanName,
           groupId: t.group_id || null,
+          archived: t.archived === true,
         });
       }
     }
@@ -682,6 +689,7 @@ api.post("/backup/import", authMiddleware, async (req: AuthRequest, res: Respons
           userId,
           name: cleanName,
           groupId: p.group_id || null,
+          archived: p.archived === true,
         });
       }
     }
@@ -1694,7 +1702,7 @@ api.get("/integrations/google-calendar/events", authMiddleware, async (req: Auth
 });
 
 // ---------------------------------------------------------------------------
-// Import data (Settings > Veri içe aktar): Raindrop.io backups from Google Drive
+// Import data (Settings > Veri Dışa / İçe Aktar): Raindrop.io backups from Google Drive
 // ---------------------------------------------------------------------------
 const RAINDROP_MAX_BYTES = 25 * 1024 * 1024;
 // Overridable only so tests can point it at a local stand-in for the Drive API
@@ -3943,6 +3951,25 @@ api.get("/reports/timelog", authMiddleware, async (req: AuthRequest, res: Respon
   }
 });
 
+// Side bar: notes per tag, person and place (in the selected space)
+api.get("/item-counts", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const userId = req.user!.userId;
+  try {
+    res.json(await itemNoteCounts(userId, await resolveSpaceScope(userId, req.query.space_id)));
+  } catch (err: any) {
+    res.status(500).json({ detail: "Not sayıları alınamadı", error: err.message });
+  }
+});
+
+// Archived tags, people, places, emojis and phrases of all spaces
+api.get("/archived-items", authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    res.json(await archivedItems(req.user!.userId));
+  } catch (err: any) {
+    res.status(500).json({ detail: "Arşivlenen öğeler alınamadı", error: err.message });
+  }
+});
+
 api.get("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const q = req.query.q ? String(req.query.q).toLowerCase() : "";
@@ -4005,7 +4032,11 @@ api.post("/tags", authMiddleware, async (req: AuthRequest, res: Response) => {
       .where(and(eq(tags.userId, userId), eq(tags.name, cleanName)))
       .limit(1);
     if (existing.length > 0) {
-      return res.status(400).json({ detail: "Bu isimde bir etiket zaten var" });
+      return res.status(400).json({
+        detail: existing[0].archived
+          ? "Bu isimde bir etiket arşivde. Ayarlar › Çalışma Alanları'ndan arşivden çıkarabilirsin."
+          : "Bu isimde bir etiket zaten var",
+      });
     }
 
     const tagId = genId("tag");
@@ -4134,6 +4165,7 @@ api.get("/people", authMiddleware, async (req: AuthRequest, res: Response) => {
       name: p.name,
       group_id: p.groupId,
       space_id: p.spaceId || null,
+      archived: Boolean(p.archived),
       created_at: p.createdAt.toISOString(),
     }));
     if (q) {
@@ -4149,7 +4181,7 @@ api.get("/people", authMiddleware, async (req: AuthRequest, res: Response) => {
 api.put("/people/:person_id", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const personId = req.params.person_id;
-  const { name, group_id } = req.body || {};
+  const { name, group_id, archived } = req.body || {};
 
   try {
     const found = await db.select().from(people).where(and(eq(people.personId, personId), eq(people.userId, userId))).limit(1);
@@ -4160,6 +4192,7 @@ api.put("/people/:person_id", authMiddleware, async (req: AuthRequest, res: Resp
 
     const updateObj: any = {};
     if (group_id !== undefined) updateObj.groupId = group_id || null;
+    if (archived !== undefined) updateObj.archived = Boolean(archived);
 
     if (name) {
       const newName = name.trim().toLowerCase();
@@ -4193,6 +4226,7 @@ api.put("/people/:person_id", authMiddleware, async (req: AuthRequest, res: Resp
       user_id: updated.userId,
       name: updated.name,
       group_id: updated.groupId,
+      archived: Boolean(updated.archived),
       created_at: updated.createdAt.toISOString(),
     });
   } catch (err: any) {
@@ -4224,6 +4258,7 @@ api.get("/locations", authMiddleware, async (req: AuthRequest, res: Response) =>
       lat: l.lat,
       lng: l.lng,
       group_id: l.groupId,
+      archived: Boolean(l.archived),
       created_at: l.createdAt.toISOString(),
     })));
   } catch (err: any) {
@@ -4262,6 +4297,7 @@ api.post("/locations", authMiddleware, async (req: AuthRequest, res: Response) =
       lat: loc.lat,
       lng: loc.lng,
       group_id: loc.groupId,
+      archived: Boolean(loc.archived),
       created_at: loc.createdAt.toISOString(),
     });
   } catch (err: any) {
@@ -4272,7 +4308,7 @@ api.post("/locations", authMiddleware, async (req: AuthRequest, res: Response) =
 api.put("/locations/:location_id", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const locId = req.params.location_id;
-  const { name, group_id } = req.body || {};
+  const { name, group_id, archived } = req.body || {};
 
   try {
     const found = await db.select().from(locations).where(and(eq(locations.locationId, locId), eq(locations.userId, userId))).limit(1);
@@ -4283,6 +4319,7 @@ api.put("/locations/:location_id", authMiddleware, async (req: AuthRequest, res:
     const updateObj: any = {};
     if (name !== undefined) updateObj.name = name.trim();
     if (group_id !== undefined) updateObj.groupId = group_id || null;
+    if (archived !== undefined) updateObj.archived = Boolean(archived);
 
     if (Object.keys(updateObj).length > 0) {
       await db.update(locations).set(updateObj).where(eq(locations.locationId, locId));
@@ -4296,6 +4333,7 @@ api.put("/locations/:location_id", authMiddleware, async (req: AuthRequest, res:
       lat: loc.lat,
       lng: loc.lng,
       group_id: loc.groupId,
+      archived: Boolean(loc.archived),
       created_at: loc.createdAt.toISOString(),
     });
   } catch (err: any) {
@@ -4334,6 +4372,7 @@ api.get("/stickers", authMiddleware, async (req: AuthRequest, res: Response) => 
       content: s.content,
       type: s.type,
       group_id: s.groupId,
+      archived: Boolean(s.archived),
       created_at: s.createdAt ? new Date(s.createdAt).toISOString() : new Date().toISOString(),
     }));
     if (q) {
@@ -4385,7 +4424,7 @@ api.post("/stickers", authMiddleware, async (req: AuthRequest, res: Response) =>
 api.put("/stickers/:sticker_id", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const stickerId = req.params.sticker_id;
-  const { name, content, type, group_id } = req.body || {};
+  const { name, content, type, group_id, archived } = req.body || {};
 
   try {
     const found = await db.select().from(stickers).where(and(eq(stickers.stickerId, stickerId), eq(stickers.userId, userId))).limit(1);
@@ -4398,6 +4437,7 @@ api.put("/stickers/:sticker_id", authMiddleware, async (req: AuthRequest, res: R
     if (content !== undefined) updateObj.content = content.trim();
     if (type !== undefined) updateObj.type = type;
     if (group_id !== undefined) updateObj.groupId = group_id || null;
+    if (archived !== undefined) updateObj.archived = Boolean(archived);
 
     if (Object.keys(updateObj).length > 0) {
       await db.update(stickers).set(updateObj).where(eq(stickers.stickerId, stickerId));
@@ -4411,6 +4451,7 @@ api.put("/stickers/:sticker_id", authMiddleware, async (req: AuthRequest, res: R
       content: updated.content,
       type: updated.type,
       group_id: updated.groupId,
+      archived: Boolean(updated.archived),
       created_at: updated.createdAt ? new Date(updated.createdAt).toISOString() : new Date().toISOString(),
     });
   } catch (err: any) {
@@ -4448,6 +4489,7 @@ api.get("/phrases", authMiddleware, async (req: AuthRequest, res: Response) => {
       name: p.name,
       phrase: p.phrase,
       group_id: p.groupId,
+      archived: Boolean(p.archived),
       created_at: p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString(),
     }));
     if (q) {
@@ -4500,7 +4542,7 @@ api.post("/phrases", authMiddleware, async (req: AuthRequest, res: Response) => 
 api.put("/phrases/:phrase_id", authMiddleware, async (req: AuthRequest, res: Response) => {
   const userId = req.user!.userId;
   const phraseId = req.params.phrase_id;
-  const { name, phrase, group_id } = req.body || {};
+  const { name, phrase, group_id, archived } = req.body || {};
 
   try {
     const found = await db.select().from(phrases).where(and(eq(phrases.phraseId, phraseId), eq(phrases.userId, userId))).limit(1);
@@ -4516,6 +4558,7 @@ api.put("/phrases/:phrase_id", authMiddleware, async (req: AuthRequest, res: Res
     if (name !== undefined) updateObj.name = name.trim();
     if (phrase !== undefined) updateObj.phrase = phrase.trim();
     if (group_id !== undefined) updateObj.groupId = group_id || null;
+    if (archived !== undefined) updateObj.archived = Boolean(archived);
 
     if (Object.keys(updateObj).length > 0) {
       await db.update(phrases).set(updateObj).where(eq(phrases.phraseId, phraseId));
@@ -4528,6 +4571,7 @@ api.put("/phrases/:phrase_id", authMiddleware, async (req: AuthRequest, res: Res
       name: updated.name,
       phrase: updated.phrase,
       group_id: updated.groupId,
+      archived: Boolean(updated.archived),
       created_at: updated.createdAt ? new Date(updated.createdAt).toISOString() : new Date().toISOString(),
     });
   } catch (err: any) {
@@ -4546,9 +4590,6 @@ api.delete("/phrases/:phrase_id", authMiddleware, async (req: AuthRequest, res: 
   }
 });
 
-// ---------------------------------------------------------------------------
-// Geocode (Photon/OSM proxy)
-// ---------------------------------------------------------------------------
 const CACHE_MAX_ENTRIES = 500;
 function cacheSet<V>(cache: Map<string, V>, key: string, value: V) {
   if (cache.size >= CACHE_MAX_ENTRIES && !cache.has(key)) {
@@ -4558,64 +4599,10 @@ function cacheSet<V>(cache: Map<string, V>, key: string, value: V) {
   cache.set(key, value);
 }
 
-const geocodeCache = new Map<string, { timestamp: number; data: any }>();
-const GEOCODE_TTL = 10 * 60 * 1000; // 10 min
-
-api.get("/geocode", authMiddleware, async (req: AuthRequest, res: Response) => {
-  const q = String(req.query.q || "").trim();
-  const limit = Math.max(1, Math.min(parseInt(req.query.limit as string, 10) || 6, 10));
-  if (!q) return res.json([]);
-
-  const cacheKey = `${q.toLowerCase()}|${limit}`;
-  const cached = geocodeCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < GEOCODE_TTL) {
-    return res.json(cached.data);
-  }
-
-  try {
-    const response = await axios.get("https://photon.komoot.io/api/", {
-      params: { q, limit },
-      timeout: 10000,
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; InkwellNotes/1.0)",
-        Accept: "application/json",
-      },
-    });
-
-    const feats = response.data?.features || [];
-    const out = feats
-      .map((f: any) => {
-        const props = f.properties || {};
-        const coords = f.geometry?.coordinates || [null, null];
-        const lon = coords[0];
-        const lat = coords[1];
-        if (lat == null || lon == null) return null;
-        const name = props.name || "";
-        const parts = [
-          name,
-          props.street,
-          props.city || props.county,
-          props.state,
-          props.country,
-        ].filter(Boolean);
-        const displayName = parts.join(", ") || name || "—";
-        return {
-          display_name: displayName,
-          name,
-          lat: Number(lat),
-          lng: Number(lon),
-          type: props.type,
-          osm_key: props.osm_key,
-        };
-      })
-      .filter(Boolean);
-
-    cacheSet(geocodeCache, cacheKey, { timestamp: Date.now(), data: out });
-    res.json(out);
-  } catch (err) {
-    console.warn("Geocode proxy failed:", (err as Error).message);
-    res.status(502).json({ detail: "Geocoding upstream error" });
-  }
+// Browser key of Google Maps, for builds made without it. The key is public by
+// design (restrict it to the site's address in Google Cloud).
+api.get("/maps-config", authMiddleware, (_req: AuthRequest, res: Response) => {
+  res.json({ key: process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.VITE_GOOGLE_MAPS_PLATFORM_KEY || "" });
 });
 
 // ---------------------------------------------------------------------------
@@ -4956,6 +4943,17 @@ api.get("/link-preview", authMiddleware, async (req: AuthRequest, res: Response)
   }
 });
 
+// Which of these links are dead; links seen for the first time are checked in the background
+api.post("/links/status", authMiddleware, rateLimit("link-status", 240), async (req: AuthRequest, res: Response) => {
+  const urls = Array.isArray(req.body?.urls) ? req.body.urls.filter((u: unknown) => typeof u === "string").slice(0, 100) : [];
+  try {
+    res.json({ links: await linkStatuses(urls) });
+  } catch (err) {
+    console.warn("[Links] status failed:", (err as Error).message);
+    res.status(500).json({ detail: "Bağlantı durumu alınamadı" });
+  }
+});
+
 // Blok native Bookmark tool unfurl endpoint ({ success: 1, link, meta })
 api.get("/blok/bookmark-meta", authMiddleware, async (req: AuthRequest, res: Response) => {
   const url = String(req.query.url || "").trim();
@@ -5072,6 +5070,7 @@ async function startServer() {
         return { title: p.has_title ? p.title : undefined, description: p.description || undefined, site: p.site_name || undefined };
       },
     });
+    startLinkChecks({ assertPublicUrl: assertPublicHttpUrl });
     await recoverCaptures();
   } catch (err) {
     console.error("[Migrations] failed:", err);

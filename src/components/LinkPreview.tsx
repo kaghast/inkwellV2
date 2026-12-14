@@ -1,5 +1,5 @@
 import React, { ReactNode, useEffect, useState } from "react";
-import { Globe, Link2 } from "lucide-react";
+import { Globe, Link2, Link2Off } from "lucide-react";
 import api from "@/lib/api";
 
 export interface LinkPreviewData {
@@ -37,6 +37,78 @@ export function useLinkPreview(url: string | undefined): LinkPreviewData | null 
     };
   }, [url]);
   return data;
+}
+
+// ------------------------------------------------------------ dead links
+interface DeadLink {
+  reason: string;
+}
+type LinkState = { state: "pending" | "ok" | "dead"; reason?: string };
+const linkStates = new Map<string, LinkState>();
+const linkListeners = new Map<string, Set<() => void>>();
+const waiting = new Set<string>();
+let waitTimer: ReturnType<typeof setTimeout> | null = null;
+
+function askLinkStates(urls: string[], retry = 0) {
+  for (let i = 0; i < urls.length; i += 100) {
+    api
+      .post<{ links: Record<string, LinkState> }>("/links/status", { urls: urls.slice(i, i + 100) })
+      .then(({ data }) => {
+        const pending: string[] = [];
+        for (const [url, s] of Object.entries(data.links || {})) {
+          linkStates.set(url, s);
+          if (s.state === "pending") pending.push(url);
+          linkListeners.get(url)?.forEach((f) => f());
+        }
+        // Links seen for the first time are being visited right now: look again shortly
+        const shown = pending.filter((u) => linkListeners.get(u)?.size);
+        if (shown.length && retry < 3) setTimeout(() => askLinkStates(shown, retry + 1), [4000, 10000, 25000][retry]);
+      })
+      .catch(() => {
+        /* no mark is shown when the state is unknown */
+      });
+  }
+}
+
+/** Why the link is dead, or null when it opens (or is not known yet). Links on the page are asked together. */
+export function useDeadLink(url: string | undefined): DeadLink | null {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    const f = () => refresh((n) => n + 1);
+    const set = linkListeners.get(url) || new Set();
+    set.add(f);
+    linkListeners.set(url, set);
+    const known = linkStates.get(url);
+    if (!known || known.state === "pending") {
+      waiting.add(url);
+      waitTimer ||= setTimeout(() => {
+        waitTimer = null;
+        const urls = [...waiting];
+        waiting.clear();
+        askLinkStates(urls);
+      }, 60);
+    }
+    return () => {
+      set.delete(f);
+      if (!set.size) linkListeners.delete(url);
+    };
+  }, [url]);
+  const s = url ? linkStates.get(url) : undefined;
+  return s?.state === "dead" ? { reason: s.reason || "Sayfa açılmıyor" } : null;
+}
+
+export function DeadLinkBadge({ dead, className = "" }: { dead: DeadLink | null; className?: string }) {
+  if (!dead) return null;
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-destructive/40 bg-destructive/10 px-1.5 text-[10px] font-medium not-italic leading-4 text-red-700 no-underline dark:text-red-300 ${className}`}
+      title={dead.reason}
+      data-testid="dead-link-badge"
+    >
+      <Link2Off className="h-3 w-3" aria-hidden /> Ölü link
+    </span>
+  );
 }
 
 export function hostOf(url: string): string {
@@ -83,6 +155,7 @@ const stop = (e: React.MouseEvent) => e.stopPropagation();
 /** A link on its own line: card with favicon, page title, description and thumbnail. */
 export function LinkPreviewCard({ href, label }: { href: string; label?: ReactNode }) {
   const preview = useLinkPreview(href);
+  const dead = useDeadLink(href);
   const labelText = textOf(label);
   const host = hostOf(href);
   const title = isBareLabel(labelText, href) ? (preview?.has_title ? preview.title : host) : labelText;
@@ -110,7 +183,11 @@ export function LinkPreviewCard({ href, label }: { href: string; label?: ReactNo
         {preview?.description ? (
           <p className="m-0 line-clamp-2 text-xs leading-snug text-muted-foreground">{preview.description}</p>
         ) : null}
-        <span className="truncate font-mono text-[11px] text-muted-foreground/80">{host}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-mono text-[11px] text-muted-foreground/80">{host}</span>
+          <DeadLinkBadge dead={dead} />
+          {dead && <span className="truncate text-[11px] text-muted-foreground">{dead.reason}</span>}
+        </span>
       </div>
       {showImage && (
         <div className="hidden w-28 shrink-0 border-l border-border/60 bg-muted sm:block">
@@ -131,6 +208,7 @@ export function LinkPreviewCard({ href, label }: { href: string; label?: ReactNo
 /** A link inside running text: link icon + favicon + title. */
 export function InlineLink({ href, children }: { href: string; children?: ReactNode }) {
   const preview = useLinkPreview(href);
+  const dead = useDeadLink(href);
   const labelText = textOf(children);
   const bare = isBareLabel(labelText, href);
   const label = bare ? (preview?.has_title ? preview.title : href) : children;
@@ -147,7 +225,8 @@ export function InlineLink({ href, children }: { href: string; children?: ReactN
     >
       <Link2 className="h-3 w-3 shrink-0 self-center" strokeWidth={2} aria-label="Bağlantı" />
       <Favicon src={preview?.favicon} className="h-3.5 w-3.5 shrink-0 self-center" />
-      <span className={`link-label ${bare && !preview?.has_title ? "break-all" : ""}`}>{label}</span>
+      <span className={`link-label ${bare && !preview?.has_title ? "break-all" : ""} ${dead ? "line-through opacity-70" : ""}`}>{label}</span>
+      <DeadLinkBadge dead={dead} className="self-center" />
     </a>
   );
 }

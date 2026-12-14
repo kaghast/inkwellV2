@@ -78,7 +78,7 @@ export function subscribeSpaceScope(fn: (scope: string | null) => void): () => v
 }
 
 /** GET lists filtered by the active space, and POST endpoints that create a space-owned item. */
-const SCOPED_LISTS = new Set(["/tags", "/people", "/stickers", "/phrases", "/areas", "/notes"]);
+const SCOPED_LISTS = new Set(["/tags", "/people", "/stickers", "/phrases", "/areas", "/notes", "/item-counts"]);
 const SCOPED_CREATES = new Set(["/tags", "/stickers", "/phrases", "/areas"]);
 
 export function scopedRequestKind(method: string | undefined, url: string | undefined): "list" | "create" | null {

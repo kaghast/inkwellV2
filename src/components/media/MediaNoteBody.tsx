@@ -1,7 +1,8 @@
 import React, { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Calendar, ImageOff, Images, MapPin, NotebookPen } from "lucide-react";
-import { Favicon, hostOf, useLinkPreview } from "@/components/LinkPreview";
+import { DeadLinkBadge, Favicon, hostOf, useDeadLink, useLinkPreview } from "@/components/LinkPreview";
+import EditedImage from "@/components/media/EditedImage";
 import MediaLightbox from "@/components/media/MediaLightbox";
 import { formatDisplayDatetime } from "@/lib/datetime";
 import { BOOKMARK_TYPE_ID } from "@/lib/objectTypes";
@@ -55,12 +56,13 @@ function MetaLine({ note, location, lead, detailPath }: Pick<Props, "note" | "lo
 // -------------------------------------------------------------- bookmark
 function BookmarkBody({ note, link, text, view, detailPath, location, actions, extras }: Props & { link: MediaLink; text: string }) {
   const preview = useLinkPreview(link.url);
+  const dead = useDeadLink(link.url);
   const host = hostOf(link.url);
   const covers = [link.image, note.cover || "", preview?.image || ""].filter((u) => /^https?:\/\//i.test(u));
   const [failed, setFailed] = useState<string[]>([]);
   const cover = covers.find((u) => !failed.includes(u));
   const title = note.title || link.title || (preview?.has_title ? preview.title : "") || host;
-  const excerpt = text || link.description || preview?.description || "";
+  const excerpt = text || link.description || preview?.description || dead?.reason || "";
   const status = note.custom_fields?.reading_status;
   const grid = view === "grid";
 
@@ -71,7 +73,7 @@ function BookmarkBody({ note, link, text, view, detailPath, location, actions, e
       rel="noreferrer"
       tabIndex={-1}
       aria-hidden
-      className={`block shrink-0 overflow-hidden bg-muted ${grid ? "aspect-[16/10] w-full" : "aspect-[3/2] w-24 self-start rounded-md sm:w-36"}`}
+      className={`block shrink-0 overflow-hidden bg-muted ${grid ? "aspect-[16/10] w-full" : "aspect-[3/2] w-24 self-start rounded-md sm:w-36"} ${dead ? "opacity-60 grayscale" : ""}`}
     >
       {cover ? (
         <img
@@ -126,6 +128,7 @@ function BookmarkBody({ note, link, text, view, detailPath, location, actions, e
                   <Favicon src={preview?.favicon} className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{host}</span>
                 </span>
+                <DeadLinkBadge dead={dead} />
                 {status && <span className="rounded border border-border px-1.5 text-[10px]">{String(status)}</span>}
               </>
             }
@@ -137,7 +140,7 @@ function BookmarkBody({ note, link, text, view, detailPath, location, actions, e
 }
 
 // -------------------------------------------------------------- pictures
-function Tile({ image, label, onOpen, className = "", contain = false, more = 0 }: { image: MediaImage; label: string; onOpen: () => void; className?: string; contain?: boolean; more?: number }) {
+function Tile({ image, label, onOpen, className = "", contain = false, natural = false, more = 0 }: { image: MediaImage; label: string; onOpen: () => void; className?: string; contain?: boolean; natural?: boolean; more?: number }) {
   const [failed, setFailed] = useState(false);
   return (
     <button type="button" onClick={onOpen} aria-label={more ? `${label}, ${more} resim daha` : label} className={`relative block cursor-zoom-in overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${className}`}>
@@ -148,11 +151,13 @@ function Tile({ image, label, onOpen, className = "", contain = false, more = 0 
       ) : contain ? (
         <>
           {/* Soft backdrop of the same picture fills the sides of portrait images */}
-          <img src={image.url} alt="" aria-hidden loading="lazy" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-2xl" />
-          <img src={image.url} alt={label} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="relative mx-auto max-h-[34rem] w-auto max-w-full object-contain" />
+          <EditedImage src={image.url} alt="" edit={image.edit} fit="cover" className="scale-110 opacity-40 blur-2xl" />
+          <EditedImage src={image.url} alt={label} edit={image.edit} fit="contain" maxHeight="34rem" onError={() => setFailed(true)} className="relative mx-auto" />
         </>
+      ) : natural ? (
+        <EditedImage src={image.url} alt={label} edit={image.edit} fit="contain" maxHeight="60rem" onError={() => setFailed(true)} className="!w-full" />
       ) : (
-        <img src={image.url} alt={label} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-full w-full object-cover transition-transform duration-300 hover:scale-[1.03]" />
+        <EditedImage src={image.url} alt={label} edit={image.edit} fit="cover" onError={() => setFailed(true)} className="transition-transform duration-300 hover:scale-[1.03]" />
       )}
       {more > 0 && <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-2xl font-semibold text-white">+{more}</span>}
     </button>
@@ -179,7 +184,7 @@ function PicturesBody({ note, media, view, detailPath, location, actions, extras
   return (
     <div data-testid={single ? "media-image" : "media-gallery"}>
       {single ? (
-        <Tile image={images[0]} label={images[0].caption || title} onOpen={() => setOpen(0)} contain={view === "feed"} className="w-full" />
+        <Tile image={images[0]} label={images[0].caption || title} onOpen={() => setOpen(0)} contain={view === "feed"} natural className="w-full" />
       ) : (
         <div className={`relative grid grid-cols-6 grid-rows-4 gap-1 ${view === "feed" ? "aspect-[16/10]" : "aspect-square"}`}>
           {shown.map((img, i) => (

@@ -26,6 +26,7 @@ import {
   Boxes,
   Loader2,
 } from "lucide-react";
+import { PlaceSearchError, searchPlaces } from "@/lib/googleMaps";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 
@@ -93,7 +94,7 @@ export default function MapView() {
     }
   }, []);
 
-  // Realtime Geocoding Search Effect (OpenStreetMap + Local Locations)
+  // Realtime Geocoding Search Effect (Google + kayıtlı konumlar)
   useEffect(() => {
     if (!mapSearchQuery.trim()) {
       setMapSearchResults([]);
@@ -101,6 +102,7 @@ export default function MapView() {
       return;
     }
 
+    let stale = false;
     const timer = setTimeout(async () => {
       setIsSearchingMap(true);
       const q = mapSearchQuery.trim().toLowerCase();
@@ -119,39 +121,24 @@ export default function MapView() {
           noteCount: (notesByLocation[l.location_id] || []).length,
         }));
 
-      // 2. Realtime Global OpenStreetMap Nominatim geocoder
+      // 2. Places found by Google
       let globalMatches: any[] = [];
       try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-            mapSearchQuery.trim()
-          )}&limit=5&addressdetails=1`,
-          {
-            headers: {
-              "Accept-Language": "tr,en",
-            },
-          }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          globalMatches = data.map((item: any) => ({
-            id: `global_${item.place_id}`,
-            name: item.name || item.display_name.split(",")[0],
-            display_name: item.display_name,
-            lat: parseFloat(item.lat),
-            lng: parseFloat(item.lon),
-            isExisting: false,
-          }));
-        }
+        if (q.length >= 3) globalMatches = (await searchPlaces(mapSearchQuery.trim(), 5)).map((r) => ({ ...r, id: `global_${r.id}`, isExisting: false }));
       } catch (e) {
         console.warn("Geocoding failed", e);
+        if (e instanceof PlaceSearchError) toast.error(e.message, { id: "place-search" });
       }
 
+      if (stale) return;
       setMapSearchResults([...localMatches, ...globalMatches]);
       setIsSearchingMap(false);
-    }, 350);
+    }, 500);
 
-    return () => clearTimeout(timer);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [mapSearchQuery, locations]);
 
   const fetchAux = useCallback(async () => {
@@ -720,13 +707,6 @@ export default function MapView() {
                 zoom={selectedLocation ? 14 : currentLocation ? 13 : locations.length > 0 ? 11 : 6}
                 maskTheme={maskTheme}
                 onMapClick={handleMapClick}
-                locations={locations}
-                selectedLocationId={selectedLocationId}
-                onSelectLocation={(id) => {
-                  setSelectedLocationId(id);
-                  const l = locationMap[id];
-                  if (l) setUserFocusCenter({ lat: Number(l.lat), lng: Number(l.lng) });
-                }}
                 currentLocation={currentLocation}
                 className="h-full w-full"
               >

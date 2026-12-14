@@ -2,7 +2,7 @@
  *
  * - Page navigations: network first; when offline, the offline page is shown.
  * - Built assets (/assets/*, content-hashed): cache first.
- * - Icons, manifest, fonts and the Leaflet stylesheet: stale-while-revalidate.
+ * - Icons, manifest and fonts: stale-while-revalidate.
  * - API calls, uploaded files, map tiles and anything cross-origin else are never
  *   cached, so private note data does not end up in the browser cache.
  */
@@ -109,12 +109,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Fonts and the Leaflet stylesheet: fine to reuse offline
-  if (
-    url.hostname === "fonts.googleapis.com" ||
-    url.hostname === "fonts.gstatic.com" ||
-    (url.hostname === "unpkg.com" && url.pathname.startsWith("/leaflet@"))
-  ) {
+  // Fonts: fine to reuse offline
+  if (url.hostname === "fonts.googleapis.com" || url.hostname === "fonts.gstatic.com") {
     event.respondWith(staleWhileRevalidate(request, STATIC_CACHE));
   }
 });

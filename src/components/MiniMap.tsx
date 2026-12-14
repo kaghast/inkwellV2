@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from "react";
-import L from "leaflet";
+import React from "react";
+import { AdvancedMarker, Pin } from "@vis.gl/react-google-maps";
+import GoogleMapWrapper from "@/components/GoogleMapWrapper";
 
 interface Props {
   lat: number;
@@ -8,44 +9,14 @@ interface Props {
 }
 
 export default function MiniMap({ lat, lng, height = 160 }: Props) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-    if (mapRef.current) {
-      mapRef.current.remove();
-    }
-
-    const map = L.map(containerRef.current, {
-      center: [lat, lng],
-      zoom: 13,
-      zoomControl: false,
-      attributionControl: true,
-    });
-    map.attributionControl.setPrefix(false);
-
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
-    }).addTo(map);
-
-    L.marker([lat, lng]).addTo(map);
-
-    mapRef.current = map;
-
-    return () => {
-      map.remove();
-      mapRef.current = null;
-    };
-  }, [lat, lng]);
-
+  const center = { lat: Number(lat), lng: Number(lng) };
   return (
-    <div
-      ref={containerRef}
-      style={{ height: `${height}px` }}
-      className="w-full rounded-lg overflow-hidden border border-border"
-      data-testid="mini-map"
-    />
+    <div style={{ height: `${height}px` }} className="relative w-full overflow-hidden rounded-lg border border-border" data-testid="mini-map">
+      <GoogleMapWrapper center={center} zoom={14} gestureHandling="cooperative">
+        <AdvancedMarker position={center}>
+          <Pin background="#e11d48" glyphColor="#ffffff" borderColor="#ffe4e6" />
+        </AdvancedMarker>
+      </GoogleMapWrapper>
+    </div>
   );
 }

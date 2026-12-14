@@ -14,14 +14,14 @@ import {
   Flame,
   Hash,
   Loader2,
-  Trash2,
   Check,
   ToggleLeft,
   SlidersHorizontal,
 } from "lucide-react";
 import api, { formatApiError } from "@/lib/api";
 import { toast } from "sonner";
-import type { Tag, TagType, TagCustomField } from "@/types";
+import { GroupSelect, ItemFooterActions } from "@/components/sidebar/ItemPlacement";
+import type { ItemGroup, Tag, TagType, TagCustomField } from "@/types";
 import {
   TAG_TYPE_DESCRIPTIONS,
   TAG_TYPE_LABELS,
@@ -37,7 +37,9 @@ interface TagSettingsDialogProps {
   /** Existing tag to edit; pass null to create a new tag. */
   tag: Tag | null;
   onSaved: (tag: Tag) => void;
-  onDeleted?: (tagId: string) => void;
+  /** The tag was archived, brought back or deleted. */
+  onRemoved?: () => void;
+  groups?: ItemGroup[];
 }
 
 const TYPE_OPTIONS: Array<{
@@ -75,7 +77,8 @@ export default function TagSettingsDialog({
   onOpenChange,
   tag,
   onSaved,
-  onDeleted,
+  onRemoved,
+  groups = [],
 }: TagSettingsDialogProps) {
   const isCreate = !tag;
   const [name, setName] = useState("");
@@ -84,12 +87,11 @@ export default function TagSettingsDialog({
   const [fieldName, setFieldName] = useState("");
   const [fieldUnit, setFieldUnit] = useState("");
   const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [groupId, setGroupId] = useState("");
 
   useEffect(() => {
     if (!open) return;
-    setConfirmDelete(false);
+    setGroupId(tag?.group_id || "");
     if (tag) {
       const resolvedType = normalizeTagType(tag.tag_type);
       const cf = normalizeTagCustomField(resolvedType, tag.custom_field);
@@ -135,6 +137,7 @@ export default function TagSettingsDialog({
           name: clean,
           tag_type: tagType,
           custom_field: customField,
+          group_id: groupId || null,
         });
         toast.success(`#${data.name} etiketi oluşturuldu`);
         onSaved(data);
@@ -144,6 +147,7 @@ export default function TagSettingsDialog({
           name: clean,
           tag_type: tagType,
           custom_field: customField,
+          group_id: groupId || null,
         });
         toast.success("Etiket ayarları kaydedildi");
         onSaved(data);
@@ -153,21 +157,6 @@ export default function TagSettingsDialog({
       toast.error(formatApiError(err) || "Etiket kaydedilemedi");
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function handleDelete() {
-    if (!tag) return;
-    setDeleting(true);
-    try {
-      await api.delete(`/tags/${tag.tag_id}`);
-      toast.success(`#${tag.name} silindi`);
-      onDeleted?.(tag.tag_id);
-      onOpenChange(false);
-    } catch (err: any) {
-      toast.error(formatApiError(err) || "Etiket silinemedi");
-    } finally {
-      setDeleting(false);
     }
   }
 
@@ -183,7 +172,7 @@ export default function TagSettingsDialog({
             <span>{isCreate ? "Yeni Etiket" : `#${tag.name} · Etiket Ayarları`}</span>
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Etiket adını, türünü ve not bloklarında kullanılacak değer kuralını buradan yönetebilirsiniz.
+            Etiketin adını, grubunu, türünü ve not bloklarında kullanılacak değer kuralını buradan yönetebilirsiniz.
           </DialogDescription>
         </DialogHeader>
 
@@ -204,7 +193,7 @@ export default function TagSettingsDialog({
                 placeholder="ör. okuma, kosu, kodlama"
                 className="pl-7 text-sm font-mono"
                 autoFocus
-                disabled={saving || deleting}
+                disabled={saving}
                 data-testid="tag-settings-name-input"
               />
             </div>
@@ -214,6 +203,8 @@ export default function TagSettingsDialog({
               </p>
             )}
           </div>
+
+          <GroupSelect kind="tag" groups={groups} value={groupId} onChange={setGroupId} disabled={saving} />
 
           {/* Fixed Tag Type Selector */}
           <div className="space-y-1.5">
@@ -229,7 +220,7 @@ export default function TagSettingsDialog({
                     role="radio"
                     aria-checked={active}
                     onClick={() => setTagType(opt.type)}
-                    disabled={saving || deleting}
+                    disabled={saving}
                     data-testid={`tag-type-option-${opt.type}`}
                     className={`w-full text-left rounded-lg border px-3 py-2.5 transition-colors cursor-pointer ${
                       active
@@ -280,7 +271,7 @@ export default function TagSettingsDialog({
                 <button
                   type="button"
                   onClick={() => setHabitValueType("boolean")}
-                  disabled={saving || deleting}
+                  disabled={saving}
                   data-testid="habit-field-type-boolean"
                   className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium cursor-pointer transition-colors ${
                     habitValueType === "boolean"
@@ -298,7 +289,7 @@ export default function TagSettingsDialog({
                 <button
                   type="button"
                   onClick={() => setHabitValueType("number")}
-                  disabled={saving || deleting}
+                  disabled={saving}
                   data-testid="habit-field-type-number"
                   className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium cursor-pointer transition-colors ${
                     habitValueType === "number"
@@ -325,7 +316,7 @@ export default function TagSettingsDialog({
                     placeholder={habitValueType === "boolean" ? "ör. Yapıldı mı?" : "ör. Okunan sayfa"}
                     maxLength={48}
                     className="h-8 text-xs"
-                    disabled={saving || deleting}
+                    disabled={saving}
                   />
                 </div>
                 {habitValueType === "number" && (
@@ -339,7 +330,7 @@ export default function TagSettingsDialog({
                       placeholder="ör. sayfa, km, bardak"
                       maxLength={24}
                       className="h-8 text-xs"
-                      disabled={saving || deleting}
+                      disabled={saving}
                     />
                   </div>
                 )}
@@ -355,47 +346,18 @@ export default function TagSettingsDialog({
           )}
 
           <DialogFooter className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-border/60">
-            {/* Delete action moved inside Settings modal */}
-            {!isCreate ? (
-              confirmDelete ? (
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    disabled={deleting || saving}
-                    onClick={handleDelete}
-                    data-testid="tag-settings-confirm-delete"
-                    className="h-8 text-xs cursor-pointer"
-                  >
-                    {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <Trash2 className="w-3.5 h-3.5 mr-1" />}
-                    Evet, Sil
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={deleting}
-                    onClick={() => setConfirmDelete(false)}
-                    className="h-8 text-xs cursor-pointer"
-                  >
-                    Vazgeç
-                  </Button>
-                </div>
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={saving || deleting}
-                  onClick={() => setConfirmDelete(true)}
-                  data-testid="tag-settings-delete-btn"
-                  className="h-8 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5 mr-1.5" />
-                  Etiketi Sil
-                </Button>
-              )
+            {tag ? (
+              <ItemFooterActions
+                kind="tag"
+                id={tag.tag_id}
+                name={`#${tag.name}`}
+                archived={Boolean(tag.archived)}
+                disabled={saving}
+                onDone={() => {
+                  onRemoved?.();
+                  onOpenChange(false);
+                }}
+              />
             ) : (
               <div />
             )}
@@ -406,7 +368,7 @@ export default function TagSettingsDialog({
                 variant="outline"
                 size="sm"
                 onClick={() => onOpenChange(false)}
-                disabled={saving || deleting}
+                disabled={saving}
                 className="h-8 text-xs cursor-pointer"
               >
                 İptal
@@ -414,7 +376,7 @@ export default function TagSettingsDialog({
               <Button
                 type="submit"
                 size="sm"
-                disabled={saving || deleting || !normalizedPreview}
+                disabled={saving || !normalizedPreview}
                 data-testid="tag-settings-save-btn"
                 className="h-8 text-xs cursor-pointer"
               >

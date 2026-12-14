@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import EditedImage from "@/components/media/EditedImage";
 import type { MediaImage } from "@/lib/mediaNotes";
 
 /** Full-size view of a note's pictures; arrow keys move between them. */
@@ -28,7 +29,7 @@ export default function MediaLightbox({ images, index, title, onClose }: { image
           <DialogTitle>{img.caption || title || "Resim"}</DialogTitle>
         </DialogHeader>
         <div className="relative flex items-center justify-center">
-          <img src={img.url} alt={img.caption || title} className="max-h-[82vh] max-w-full rounded object-contain" referrerPolicy="no-referrer" />
+          <EditedImage key={at} src={img.url} alt={img.caption || title} edit={img.edit} fit="contain" maxHeight="82vh" className="rounded" />
           {many && (
             <>
               <button type="button" onClick={() => go(-1)} aria-label="Önceki resim" className="absolute left-2 rounded-full bg-black/60 p-2 text-white hover:bg-black/80">

@@ -51,6 +51,8 @@ export interface Person {
   user_id?: string;
   name: string;
   group_id?: string | null;
+  /** Hidden from the side bar; still offered when adding to a note. */
+  archived?: boolean;
   created_at?: string;
 }
 
@@ -61,6 +63,8 @@ export interface LocationItem {
   lat: number;
   lng: number;
   group_id?: string | null;
+  /** Hidden from the side bar; still offered when adding to a note. */
+  archived?: boolean;
   created_at?: string;
 }
 
@@ -71,6 +75,8 @@ export interface StickerItem {
   content: string; // emoji, icon identifier, or sticker text/url
   type: "emoji" | "icon" | "sticker";
   group_id?: string | null;
+  /** Hidden from the side bar; still offered when adding to a note. */
+  archived?: boolean;
   created_at?: string;
 }
 
@@ -80,6 +86,8 @@ export interface PhraseItem {
   name: string; // Anahtar sözcük
   phrase: string; // Max 120 chars sentence
   group_id?: string | null;
+  /** Hidden from the side bar; still offered when adding to a note. */
+  archived?: boolean;
   created_at?: string;
 }
 

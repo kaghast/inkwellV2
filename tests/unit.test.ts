@@ -1532,3 +1532,92 @@ describe("media notes: fixed types follow the content", () => {
     assert.equal(mediaTypeAfterEdit("type_project", "yazı", img(1)), "type_project");
   });
 });
+
+// ------------------------------------------------ dead links, edited pictures, places
+import { linkKey, noteLinks } from "../src/lib/noteLinks";
+import { editLayout, imageEditOf } from "../src/lib/imageEdit";
+
+describe("dead links", () => {
+  const doc = (...blocks: any[]) => JSON.stringify({ time: 1, version: "2.1.0", blocks });
+  test("links of a note: bookmarks, linked words and bare addresses, not pictures", () => {
+    const c = doc(
+      { type: "bookmark", data: { url: "https://a.test/x#bolum", image: { url: "https://cdn.test/k.png" } } },
+      { type: "paragraph", data: { text: [{ text: "bak" , marks: { link: { href: "https://b.test/Foo_(film)" } } }, { text: " ve https://c.test/y." }] } },
+      { type: "image", data: { url: "https://cdn.test/resim.jpg" } }
+    );
+    assert.deepEqual(noteLinks(c), ["https://a.test/x", "https://b.test/Foo_(film)", "https://c.test/y"]);
+    assert.deepEqual(noteLinks("[ad](https://d.test/z_(1)) ![](https://cdn.test/r.png)"), ["https://d.test/z_(1)"]);
+    assert.equal(linkKey("javascript:alert(1)"), "");
+  });
+  test("only a missing page or domain is dead at once; a refusing site is alive", async () => {
+    const { classifyLink, nextState } = await import("../server/lib/linkVerdict");
+    for (const status of [404, 410]) assert.equal(classifyLink({ status }).verdict, "dead");
+    for (const status of [200, 301, 401, 403, 405, 429, 999]) assert.equal(classifyLink({ status }).verdict, "ok");
+    assert.equal(classifyLink({ code: "ENOTFOUND" }).verdict, "dead");
+    assert.equal(classifyLink({ code: "CERT_HAS_EXPIRED" }).verdict, "ok");
+    assert.equal(classifyLink({ code: "NOT_ALLOWED" }).verdict, "ok", "private addresses are not judged");
+    const down = classifyLink({ status: 503 });
+    let s = nextState(0, down);
+    assert.equal(s.state, "ok");
+    s = nextState(s.fails, down);
+    assert.equal(s.state, "ok");
+    s = nextState(s.fails, down);
+    assert.equal(s.state, "dead", "third failure");
+    assert.equal(nextState(s.fails, classifyLink({ status: 200 })).state, "ok", "it can come back");
+  });
+});
+
+describe("pictures edited in the block editor", () => {
+  const size = { naturalWidth: 1200, naturalHeight: 800 };
+  test("untouched pictures have no edit", () => {
+    assert.equal(imageEditOf({ url: "x", ...size }), undefined);
+    assert.equal(imageEditOf({ crop: { x: 0, y: 0, w: 100, h: 100 }, filter: "none" }), undefined);
+  });
+  test("crop: the visible part keeps its shape and fills the frame", () => {
+    const l = editLayout(imageEditOf({ ...size, crop: { x: 50, y: 25, w: 50, h: 50 } })!, { w: 1200, h: 800 });
+    assert.deepEqual([l.aspect, l.width, l.height, l.left, l.top], [1.5, 200, 200, -100, -50]);
+  });
+  test("turned picture: the crop is in the turned box", () => {
+    const l = editLayout(imageEditOf({ ...size, rotation: 90, flipX: true })!, { w: 1200, h: 800 });
+    assert.ok(Math.abs(l.aspect - 800 / 1200) < 1e-9);
+    assert.deepEqual([l.width, Math.round(l.height), l.left], [150, 67, -25]);
+    assert.equal(l.transform, "rotate(90deg) scaleX(-1)");
+  });
+  test("colours", () => {
+    assert.equal(imageEditOf({ filter: "sepia", filterStrength: 50, adjust: { contrast: 20 } })!.filter, "sepia(0.375) contrast(1.1)");
+  });
+  test("a cropped picture reaches the note list", () => {
+    const m = noteMedia(JSON.stringify({ time: 1, version: "2.1.0", blocks: [{ type: "image", data: { url: "/api/files/a", crop: { x: 10, y: 10, w: 40, h: 40 } } }] }));
+    assert.equal(m.images[0].edit?.crop?.w, 40);
+  });
+});
+
+// ------------------------------------------ dropping on media cards, archived items
+import type { SidebarDropItem } from "../src/lib/blokContent";
+import { mediaDropBlockId } from "../src/lib/mediaNotes";
+import { suggestionOrder } from "../src/lib/suggestionOrder";
+
+describe("side bar items on picture notes", () => {
+  const doc = (...blocks: any[]) => JSON.stringify({ time: 1, version: "2.1.0", blocks });
+  const pic = (id: string) => ({ id, type: "image", data: { url: `/api/files/${id}` } });
+  const drop = (content: string, item: SidebarDropItem) => applySidebarItemToBlock(content, mediaDropBlockId(content, item.type), item).content;
+  test("a tag goes to the first picture: type, caption and pictures stay", () => {
+    for (const before of [doc(pic("a")), doc(pic("a"), pic("b"))]) {
+      const after = drop(before, { type: "tag", label: "tatil", text: "#tatil", id: "t1" });
+      assert.match(blokToPlainText(after), /#tatil/);
+      assert.equal(mediaTypeAfterEdit(mediaTypeOf(before), before, after), mediaTypeOf(before));
+      assert.equal(noteMedia(after).images.length, noteMedia(before).images.length);
+      assert.equal(noteMedia(after).text, "");
+      const again = drop(after, { type: "tag", label: "tatil", text: "#tatil", id: "t1" });
+      assert.equal(blokToPlainText(again).match(/#tatil/g)?.length, 1, "not added twice");
+    }
+  });
+  test("a phrase becomes the note's text", () => {
+    assert.equal(noteMedia(drop(doc(pic("a")), { type: "phrase", label: "k", text: "Kısa cümle" })).text, "Kısa cümle");
+  });
+  test("suggestions: exact name first, archived last", () => {
+    const list = [{ name: "eski", archived: true }, { name: "eskiz" }, { name: "eski-plan" }];
+    assert.deepEqual(suggestionOrder(list, "esk").map((i) => i.name), ["eskiz", "eski-plan", "eski"]);
+    assert.equal(suggestionOrder(list, "eski")[0].name, "eski");
+  });
+});

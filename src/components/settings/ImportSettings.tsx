@@ -27,20 +27,18 @@ const fmtDate = (iso: string | null) =>
 const fmtSize = (n: number | null) => (n == null ? "" : n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 /**
- * Settings > Veri içe aktar. First source: a Raindrop.io backup (CSV or HTML)
- * read from the user's Google Drive and turned into notes.
+ * Settings > Veri Dışa / İçe Aktar, the part for other apps. First source: a
+ * Raindrop.io backup (CSV or HTML) from the computer or Google Drive.
  */
 export default function ImportSettings() {
   return (
-    <div className="space-y-6 animate-in fade-in duration-200" data-testid="settings-import">
-      <div>
-        <h2 className="font-serif text-2xl font-bold flex items-center gap-2">
-          <Upload className="w-5 h-5 text-sky-500" strokeWidth={1.5} /> Veri içe aktar
-        </h2>
-        <p className="text-xs text-muted-foreground mt-1">
-          Başka uygulamalardaki verilerini Inkwell'e taşı. İçe aktarılan her kayıt bir not olur; kaynağındaki hiçbir şey değişmez.
-        </p>
-      </div>
+    <div className="space-y-4" data-testid="settings-import">
+      <h3 className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground flex items-center gap-1.5">
+        <Upload className="w-3.5 h-3.5 text-sky-500" /> Başka Uygulamadan İçe Aktar
+      </h3>
+      <p className="text-xs text-muted-foreground">
+        İçe aktarılan her kayıt bir not olur; kaynağındaki hiçbir şey değişmez.
+      </p>
       <RaindropImport />
     </div>
   );

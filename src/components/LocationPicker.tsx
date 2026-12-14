@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import GoogleMapWrapper from "@/components/GoogleMapWrapper";
 import { AdvancedMarker, Pin } from "@vis.gl/react-google-maps";
+import { PlaceSearchError, nameOfPoint, searchPlaces, type PlaceResult } from "@/lib/googleMaps";
 import { toast } from "sonner";
 
 interface Props {
@@ -28,15 +29,6 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   onSave: (loc: { name: string; lat: number; lng: number }) => void;
   initialLocation?: { name?: string; lat?: number; lng?: number };
-}
-
-interface SearchResult {
-  id: string;
-  name: string;
-  display_name: string;
-  lat: number;
-  lng: number;
-  type?: string;
 }
 
 export default function LocationPicker({ open, onOpenChange, onSave, initialLocation }: Props) {
@@ -49,7 +41,7 @@ export default function LocationPicker({ open, onOpenChange, onSave, initialLoca
 
   // Search & Autocomplete state
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchResults, setSearchResults] = useState<PlaceResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
@@ -107,44 +99,12 @@ export default function LocationPicker({ open, onOpenChange, onSave, initialLoca
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Reverse geocoding helper (Nominatim)
+  // Name of the picked point
   const reverseGeocode = useCallback(async (lat: number, lng: number) => {
     setIsReverseGeocoding(true);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`,
-        {
-          headers: {
-            "Accept-Language": "tr,en",
-          },
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.address) {
-          const addr = data.address;
-          const detectedName =
-            data.name ||
-            addr.amenity ||
-            addr.building ||
-            addr.shop ||
-            addr.tourism ||
-            addr.leisure ||
-            addr.historic ||
-            (addr.road && addr.suburb ? `${addr.road}, ${addr.suburb}` : null) ||
-            addr.road ||
-            addr.neighbourhood ||
-            addr.suburb ||
-            addr.city_district ||
-            addr.town ||
-            addr.city ||
-            data.display_name?.split(",")[0];
-
-          if (detectedName) {
-            setName(detectedName);
-          }
-        }
-      }
+      const detectedName = await nameOfPoint(lat, lng);
+      if (detectedName) setName(detectedName);
     } catch (e) {
       console.warn("Reverse geocode failed:", e);
     } finally {
@@ -161,48 +121,31 @@ export default function LocationPicker({ open, onOpenChange, onSave, initialLoca
       return;
     }
 
+    if (searchQuery.trim().length < 3) return;
+    let stale = false;
     const timer = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-            searchQuery.trim()
-          )}&limit=6&addressdetails=1`,
-          {
-            headers: {
-              "Accept-Language": "tr,en",
-            },
-          }
-        );
-
-        if (res.ok) {
-          const data = await res.json();
-          const mapped: SearchResult[] = data.map((item: any) => {
-            const shortName = item.name || item.display_name.split(",")[0];
-            return {
-              id: String(item.place_id || `${item.lat}_${item.lon}`),
-              name: shortName,
-              display_name: item.display_name,
-              lat: parseFloat(item.lat),
-              lng: parseFloat(item.lon),
-              type: item.type || item.class,
-            };
-          });
-          setSearchResults(mapped);
-          setShowDropdown(mapped.length > 0);
-        }
+        const found = await searchPlaces(searchQuery.trim());
+        if (stale) return;
+        setSearchResults(found);
+        setShowDropdown(found.length > 0);
       } catch (err) {
         console.warn("Geocoding search failed:", err);
+        if (err instanceof PlaceSearchError) toast.error(err.message, { id: "place-search" });
       } finally {
         setIsSearching(false);
       }
-    }, 320);
+    }, 500);
 
-    return () => clearTimeout(timer);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [searchQuery]);
 
   // Handle selecting an autocomplete result
-  const handleSelectResult = (result: SearchResult) => {
+  const handleSelectResult = (result: PlaceResult) => {
     const newCoords = { lat: result.lat, lng: result.lng };
     setCoords(newCoords);
     setZoom(16);
@@ -214,12 +157,6 @@ export default function LocationPicker({ open, onOpenChange, onSave, initialLoca
 
   // Handle click on map
   const handleMapClick = (newCoords: { lat: number; lng: number }) => {
-    setCoords(newCoords);
-    reverseGeocode(newCoords.lat, newCoords.lng);
-  };
-
-  // Handle marker drag end
-  const handleMarkerDragEnd = (newCoords: { lat: number; lng: number }) => {
     setCoords(newCoords);
     reverseGeocode(newCoords.lat, newCoords.lng);
   };
@@ -419,10 +356,6 @@ export default function LocationPicker({ open, onOpenChange, onSave, initialLoca
             center={coords}
             zoom={zoom}
             onMapClick={handleMapClick}
-            draggableMarker={{
-              position: coords,
-              onDragEnd: handleMarkerDragEnd,
-            }}
             className="h-full w-full"
           >
             <AdvancedMarker

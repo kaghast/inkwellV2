@@ -1,6 +1,6 @@
 import api from "@/lib/api";
 
-// Google Drive access for importing data (Settings > Veri içe aktar). A
+// Google Drive access for importing data (Settings > Veri Dışa / İçe Aktar). A
 // separate permission from linking Drive files to notes: it reads file
 // contents, so it is asked for only when the user imports.
 

@@ -2,12 +2,15 @@
 // built-in type (see objectTypes.ts) and its own look in note lists. The type
 // follows the content: a note that is mostly a link or pictures gets it when
 // it is saved, unless the user picked another type.
+import { imageEditOf, type ImageEdit } from "./imageEdit";
 import { parseBlokContent, ensureBlokJsonSync, richTextToPlain } from "./blokContent";
 import { BOOKMARK_TYPE_ID, GALLERY_TYPE_ID, IMAGE_TYPE_ID, PLAIN_TYPE_ID, isMediaType } from "./objectTypes";
 
 export interface MediaImage {
   url: string;
   caption: string;
+  /** Crop, turn and colours given in the editor. */
+  edit?: ImageEdit;
 }
 
 export interface MediaLink {
@@ -49,7 +52,7 @@ export function noteMedia(content: string | null | undefined): NoteMedia {
     const d: any = b.data || {};
     if (b.type === "image") {
       const url = str(d.url) || str(d.file?.url);
-      if (isImageUrl(url)) out.images.push({ url, caption: richTextToPlain(d.caption).trim() || str(d.alt) });
+      if (isImageUrl(url)) out.images.push({ url, caption: richTextToPlain(d.caption).trim() || str(d.alt), edit: imageEditOf(d) });
     } else if (b.type === "bookmark" || b.type === "embed") {
       const url = str(b.type === "embed" ? d.source : d.url);
       if (!isHttp(url)) continue;
@@ -65,6 +68,17 @@ export function noteMedia(content: string | null | undefined): NoteMedia {
   }
   out.text = texts.join(" ");
   return out;
+}
+
+/**
+ * Block of a media note that takes an item dropped on its card. Tags, people
+ * and places are attached to the first picture or link; emojis and phrases are
+ * text, so they get a paragraph of their own (null).
+ */
+export function mediaDropBlockId(content: string | null | undefined, itemType: string): string | null {
+  if (itemType === "sticker" || itemType === "phrase") return null;
+  const doc = parseBlokContent(content || "");
+  return doc?.blocks.find((b) => b.type === "image" || b.type === "bookmark" || b.type === "embed")?.id || null;
 }
 
 /** The media type a note's content calls for, or null when it is an ordinary note. */
