@@ -1,6 +1,6 @@
 // Imports a Raindrop.io backup as notes. Runs as a background job in this
 // process (big backups take a while); the client polls its progress.
-// Each bookmark becomes a "Makale / Web" note: title from the bookmark, the
+// Each bookmark becomes a "Yer İmi" note: title from the bookmark, the
 // link shown as a bookmark card, note/excerpt/highlights, Raindrop tags as
 // #tags, the created date as the note date. Folders can become areas.
 import { and, eq, sql } from "drizzle-orm";
@@ -8,6 +8,7 @@ import { db, areas, notes } from "../../src/db/index";
 import { genId } from "./notesCore";
 import { createObject } from "./objects";
 import { AccessError, itemSpaceFor } from "./workspaces";
+import { BOOKMARK_TYPE_ID } from "../../src/lib/objectTypes";
 import { raindropNoteContent, type RaindropBookmark } from "./raindrop";
 
 export interface ImportOptions {
@@ -153,7 +154,7 @@ async function runImport(job: ImportJob, items: RaindropBookmark[], opts: Import
         await createObject(userId, {
           title: (b.title || b.url).slice(0, 300),
           content: raindropNoteContent(b, b.favorite ? ["favori"] : []),
-          note_type_id: "type_article",
+          note_type_id: BOOKMARK_TYPE_ID,
           custom_fields: { url: b.url, ...(site ? { site } : {}) },
           date: b.created || undefined,
           space_id: opts.space_id || null,

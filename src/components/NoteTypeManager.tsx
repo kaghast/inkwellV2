@@ -308,7 +308,7 @@ export default function NoteTypeManager() {
         <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
         <div>
           <span className="font-semibold text-foreground">Varsayılan Not Tipi Koruması: </span>
-          Sistemde yer alan <strong>"Düz Metin"</strong> ve <strong>"Kart"</strong> tipleri silinemez veya yapısı değiştirilemez. Oluşturduğunuz yeni not tiplerini not yazarken veya düzenlerken tek tıkla seçebilirsiniz.
+          <strong>"Düz Metin"</strong>, <strong>"Kart"</strong>, <strong>"Yer İmi"</strong>, <strong>"Tekli Resim"</strong>, <strong>"Çoklu Resim"</strong> ve diğer yerleşik tipler silinemez ve değiştirilemez. Bağlantı ve resim notları tipini içeriğinden kendiliğinden alır. Oluşturduğunuz yeni not tiplerini not yazarken veya düzenlerken tek tıkla seçebilirsiniz.
         </div>
       </div>
 

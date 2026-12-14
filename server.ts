@@ -33,6 +33,8 @@ import { createWorkspaceRouter } from "./server/http/workspaceRoutes";
 import { migrateTimelogDurationsToDates, migrateTimelogTagsToNotes, retireCollectionNoteType, timelogReport } from "./server/services/reports";
 import { createSaasRouter } from "./server/http/saasRoutes";
 import { checkQuota } from "./server/services/billing";
+import { assignMediaTypes } from "./server/services/mediaTypes";
+import { mediaTypeAfterEdit, mediaTypeOf } from "./src/lib/mediaNotes";
 import { grantOwnerAdmin } from "./server/services/admin";
 import { objectRole, visibleObjectsSql } from "./server/services/teams";
 const needsWrite = (need: string) => need !== "read";
@@ -2956,7 +2958,8 @@ api.post("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
   const finalSlug = generateSlugForNote(noteTitle, finalDate, noteId, slug);
 
   try {
-    const effectiveNoteTypeId = (note_type_id && note_type_id !== "type_plain" && note_type_id !== "default") ? note_type_id : null;
+    // A note that is just a link or pictures gets its fixed type; any other chosen type is kept
+    const effectiveNoteTypeId = (note_type_id && note_type_id !== "type_plain" && note_type_id !== "default") ? note_type_id : mediaTypeOf(noteContent);
     const finalCustomFields = custom_fields && typeof custom_fields === "object" ? { ...custom_fields } : {};
     if (effectiveNoteTypeId === "type_card" && !finalCustomFields.kanban_column) {
       finalCustomFields.kanban_column = "todo";
@@ -3109,6 +3112,8 @@ api.get("/notes", authMiddleware, async (req: AuthRequest, res: Response) => {
       period: n.period || "day",
       drive_files: n.driveFiles || [],
       space_id: n.spaceId || null,
+      // Cover picture that came with an imported bookmark
+      cover: typeof (n.source as any)?.cover === "string" ? (n.source as any).cover : null,
       pinned: n.pinned,
       archived: n.archived || false,
       is_encrypted: Boolean(n.isEncrypted),
@@ -3515,9 +3520,13 @@ api.put("/notes/:note_id", authMiddleware, async (req: AuthRequest, res: Respons
     await ensurePeople(userId, peopleArr, current.spaceId || null);
 
 
-    const effectiveNoteTypeId = note_type_id !== undefined
+    const requestedTypeId = note_type_id !== undefined
       ? (note_type_id && note_type_id !== "type_plain" && note_type_id !== "default" ? note_type_id : null)
       : current.noteTypeId;
+    // Editors send the type on every save: when it did not change, it follows the content
+    const effectiveNoteTypeId = (requestedTypeId || null) === (current.noteTypeId || null)
+      ? mediaTypeAfterEdit(current.noteTypeId || null, current.content || "", noteContent || "")
+      : requestedTypeId;
 
     const newPeriod = req.body?.period !== undefined ? normalizePeriod(req.body.period) : normalizePeriod(current.period);
     const newDate = date !== undefined || newPeriod !== normalizePeriod(current.period)
@@ -5050,6 +5059,10 @@ async function startServer() {
     await runOnce("2026_12_06_018_retire_collection_note_type", async () => {
       const r = await retireCollectionNoteType();
       console.log(`[Migrations] collections: ${r.notes} list notes became plain notes`);
+    });
+    await runOnce("2026_12_14_021_media_note_types", async () => {
+      const r = await assignMediaTypes();
+      console.log(`[Migrations] media: ${r.notes} notes became bookmark or picture notes`);
     });
     // Optional: pgvector on Postgres servers that have the extension
     await initPgvector(Boolean(pool));

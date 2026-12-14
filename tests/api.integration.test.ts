@@ -225,6 +225,21 @@ describe("Phase 1 API", { skip: !BASE }, () => {
     assert.equal(h.ai.provider, h.ai.is_model ? h.ai.provider : "heuristic");
   });
 
+  test("bookmark and picture notes get fixed types that cannot be changed or deleted", async () => {
+    const create = async (content: string, extra = {}) => (await a.req("POST", "/notes", { title: "Medya", content, ...extra })).body;
+    assert.equal((await create("https://e.test/yazi\n\n#okuma")).note_type_id, "type_bookmark");
+    assert.equal((await create("![](/api/files/a)\n\n![](/api/files/b)")).note_type_id, "type_gallery");
+    assert.equal((await create("![](/api/files/a)", { note_type_id: "type_project" })).note_type_id, "type_project", "a chosen type is kept");
+    const one = await create("![](/api/files/a)");
+    assert.equal(one.note_type_id, "type_image");
+    const two = await a.req("PUT", `/notes/${one.note_id}`, { content: "![](/api/files/a)\n\n![](/api/files/b)", note_type_id: "type_image" });
+    assert.equal(two.body.note_type_id, "type_gallery", "a second picture makes it a collage");
+    for (const t of ["type_bookmark", "type_image", "type_gallery"]) {
+      assert.equal((await a.req("PUT", `/note-types/${t}`, { name: "Başka" })).status, 400);
+      assert.equal((await a.req("DELETE", `/note-types/${t}`)).status, 400);
+    }
+  });
+
   test("validation errors do not leak internals", async () => {
     const r = await a.req("POST", "/relations", { source_id: 5 });
     assert.equal(r.status, 400);

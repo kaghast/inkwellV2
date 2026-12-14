@@ -39,7 +39,7 @@ export function useLinkPreview(url: string | undefined): LinkPreviewData | null 
   return data;
 }
 
-function hostOf(url: string): string {
+export function hostOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {
@@ -62,7 +62,7 @@ function isBareLabel(label: string, href: string): boolean {
   return !label.trim() || label === "undefined" || plain(label) === plain(href);
 }
 
-function Favicon({ src, className }: { src?: string; className: string }) {
+export function Favicon({ src, className }: { src?: string; className: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   if (!src || failed) return <Globe className={`${className} text-muted-foreground`} strokeWidth={1.5} />;

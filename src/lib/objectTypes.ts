@@ -29,6 +29,14 @@ export const PLAIN_TYPE_ID = "type_plain";
 export const CARD_TYPE_ID = "type_card";
 export const DAILY_TYPE_ID = "type_daily";
 export const MONTHLY_TYPE_ID = "type_monthly";
+/** Fixed media types: assigned from the content (mediaNotes.ts), each with its own look in lists. */
+export const BOOKMARK_TYPE_ID = "type_bookmark";
+export const IMAGE_TYPE_ID = "type_image";
+export const GALLERY_TYPE_ID = "type_gallery";
+export const MEDIA_TYPE_IDS = [BOOKMARK_TYPE_ID, IMAGE_TYPE_ID, GALLERY_TYPE_ID];
+export function isMediaType(typeId: string | null | undefined): boolean {
+  return !!typeId && MEDIA_TYPE_IDS.includes(typeId);
+}
 /** Former "Koleksiyon" list type, retired: collections are collection-type tags now. */
 export const LEGACY_COLLECTION_TYPE_ID = "type_collection";
 /**
@@ -47,6 +55,12 @@ export function isJournalPageType(typeId: string | null | undefined): boolean {
 export const SYSTEM_OBJECT_TYPES: SystemObjectType[] = [
   { type_id: PLAIN_TYPE_ID, key: "note", name: "Düz Metin", description: "Standart sade metin ve Markdown notları", color: "#64748b", icon: "FileText", fields: [] },
   { type_id: CARD_TYPE_ID, key: "task", name: "Kart", description: "Kanban panosu ve görevler için kart", color: "#8b5cf6", icon: "Kanban", fields: [] },
+  {
+    type_id: BOOKMARK_TYPE_ID, key: "bookmark", name: "Yer İmi", description: "Kaydedilen bağlantı; listede kapak resmi, başlık ve site ile görünür", color: "#0284c7", icon: "Bookmark",
+    fields: [status("reading_status", "Okuma durumu", ["Okunacak", "Okundu"])],
+  },
+  { type_id: IMAGE_TYPE_ID, key: "image", name: "Tekli Resim", description: "Tek resimden oluşan not; listede resim öne çıkar", color: "#db2777", icon: "Image", fields: [] },
+  { type_id: GALLERY_TYPE_ID, key: "gallery", name: "Çoklu Resim", description: "Birden çok resimden oluşan not; listede kolaj olarak görünür", color: "#9333ea", icon: "Images", fields: [] },
   { type_id: DAILY_TYPE_ID, key: "daily", name: "Günlük Not", description: "Her gün için otomatik günlük not", color: "#f59e0b", icon: "Sun", fields: [] },
   { type_id: MONTHLY_TYPE_ID, key: "monthly", name: "Aylık Kayıt", description: "Her ay için bir sayfa: hedefler, görevler, notlar", color: "#d97706", icon: "CalendarDays", fields: [] },
   {

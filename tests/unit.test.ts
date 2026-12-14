@@ -1497,3 +1497,38 @@ describe("admin panel: membership dates", () => {
     assert.deepEqual([end.getFullYear(), end.getMonth(), end.getDate(), end.getHours()], [2026, 11, 31, 23]);
   });
 });
+
+// --------------------------------------------------- bookmark and picture notes
+import { mediaTypeAfterEdit, mediaTypeOf, noteMedia } from "../src/lib/mediaNotes";
+
+describe("media notes: fixed types follow the content", () => {
+  const img = (n: number) => `![r${n}](/api/files/f${n})`;
+  const link = "https://e.test/yazi";
+  test("bookmark, one picture, several pictures", () => {
+    assert.equal(mediaTypeOf(`${link}\n\n#yer-imi #okuma`), "type_bookmark");
+    assert.equal(mediaTypeOf(`[Başlık](${link})`), "type_bookmark");
+    assert.equal(mediaTypeOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "type_bookmark", "a video link is a bookmark too");
+    assert.equal(mediaTypeOf(`${img(1)}\n\nKısa açıklama #tatil`), "type_image");
+    assert.equal(mediaTypeOf(`${img(1)}\n\n${img(2)}\n\n${img(3)}`), "type_gallery");
+  });
+  test("ordinary notes stay ordinary", () => {
+    assert.equal(mediaTypeOf(""), null);
+    assert.equal(mediaTypeOf("Düz yazı"), null);
+    assert.equal(mediaTypeOf(`${img(1)}\n\n${"uzun yazı ".repeat(60)}`), null, "an article with a picture");
+    assert.equal(mediaTypeOf(`Önce yazı\n\n${link}`), null, "a link under a text");
+    assert.equal(mediaTypeOf(`${link}\n\n- [ ] görev`), null, "tasks");
+    assert.equal(mediaTypeOf(`${link}\n\n${img(1)}`), null, "link and picture");
+  });
+  test("parts of a media note: tags are not text", () => {
+    const m = noteMedia(`${link}\n\nNotum\n\n#a @b`);
+    assert.deepEqual([m.links[0].url, m.text, m.images.length], [link, "Notum", 0]);
+  });
+  test("editing: pictures added or removed, a type reset by hand stays", () => {
+    assert.equal(mediaTypeAfterEdit("type_image", img(1), `${img(1)}\n\n${img(2)}`), "type_gallery");
+    assert.equal(mediaTypeAfterEdit("type_gallery", `${img(1)}\n\n${img(2)}`, img(1)), "type_image");
+    assert.equal(mediaTypeAfterEdit("type_image", img(1), "yalnız yazı"), null);
+    assert.equal(mediaTypeAfterEdit(null, "yazı", img(1)), "type_image");
+    assert.equal(mediaTypeAfterEdit(null, img(1), `${img(1)}\n\nek`), null);
+    assert.equal(mediaTypeAfterEdit("type_project", "yazı", img(1)), "type_project");
+  });
+});

@@ -21,6 +21,7 @@ import {
   Unlock,
   Key,
   Scissors,
+  MessageSquare,
 } from "lucide-react";
 import api, { formatApiError } from "@/lib/api";
 import { countTasks, taskPatchBody, type TaskState } from "@/lib/tasks";
@@ -49,6 +50,9 @@ import {
 } from "@/lib/blokContent";
 import TagValueDialog from "@/components/TagValueDialog";
 import { formatTagWithValue } from "@/lib/tagValues";
+import MediaNoteBody, { type MediaView } from "@/components/media/MediaNoteBody";
+import { noteMedia } from "@/lib/mediaNotes";
+import { BOOKMARK_TYPE_ID, isMediaType } from "@/lib/objectTypes";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -70,6 +74,8 @@ interface Props {
   onDelete: (id: string) => void;
   onChanged: () => void;
   onLocationsChanged?: () => void;
+  /** Look of bookmark and picture notes; "grid" when the list shows one media type in columns. */
+  mediaView?: MediaView;
 }
 
 export default function NoteCard({
@@ -82,6 +88,7 @@ export default function NoteCard({
   onDelete,
   onChanged,
   onLocationsChanged,
+  mediaView = "feed",
 }: Props) {
   // Link titles fetched in the background are written into the note's markdown;
   // the card shows that content right away instead of reloading the whole list.
@@ -123,6 +130,16 @@ export default function NoteCard({
     noteTypes.find((nt) => nt.type_id === (editing ? noteTypeId : (note.note_type_id || "type_plain")));
 
   const detailPath = `/note/${note.slug || note.note_id}`;
+
+  // Bookmark and picture notes have their own look; a locked note, or one whose
+  // link or pictures are gone, keeps the ordinary card.
+  const media = React.useMemo(() => {
+    if (isEncrypted || !isMediaType(note.note_type_id)) return null;
+    const m = noteMedia(note.content);
+    return (note.note_type_id === BOOKMARK_TYPE_ID ? m.links : m.images).length ? m : null;
+  }, [isEncrypted, note.note_type_id, note.content]);
+  const mediaComments = media ? extractCommentsFromContent(note.content).comments.length : 0;
+  const showMedia = Boolean(media) && !editing && !splitting;
 
   async function handleUnlock(e: React.FormEvent) {
     e.preventDefault();
@@ -361,6 +378,144 @@ export default function NoteCard({
     }
   }
 
+  // Pin and menu: the same buttons on every kind of card
+  const actions = (
+    <>
+      {!isArchived && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={handleTogglePin}
+          className={`h-9 w-9 sm:h-7 sm:w-7 rounded-lg sm:rounded-md cursor-pointer ${
+            note.pinned
+              ? "text-primary hover:text-primary/80"
+              : "text-muted-foreground hover:text-foreground opacity-80 sm:opacity-60 group-hover:opacity-100"
+          }`}
+          data-testid={`pin-btn-${note.note_id}`}
+          title={note.pinned ? "Sabitlemeyi Kaldır" : "Panoya Sabitle"}
+        >
+          <Pin className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${note.pinned ? "fill-primary" : ""}`} strokeWidth={1.5} />
+        </Button>
+      )}
+
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg sm:rounded-md text-muted-foreground hover:text-foreground opacity-80 sm:opacity-60 group-hover:opacity-100 cursor-pointer"
+            data-testid={`note-menu-btn-${note.note_id}`}
+          >
+            <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44 bg-popover border-border p-1 shadow-lg">
+          <DropdownMenuItem asChild className="text-xs cursor-pointer">
+            <Link to={detailPath} data-testid={`note-detail-link-${note.note_id}`}>
+              <ExternalLink className="w-3.5 h-3.5 mr-2 text-muted-foreground" />
+              Detay Sayfası
+            </Link>
+          </DropdownMenuItem>
+
+          {/* Version History Action */}
+          <DropdownMenuItem
+            onClick={() => setVersionsOpen(true)}
+            className="text-xs cursor-pointer"
+            data-testid={`note-versions-btn-${note.note_id}`}
+          >
+            <History className="w-3.5 h-3.5 mr-2 text-primary" />
+            Versiyon Geçmişi
+          </DropdownMenuItem>
+
+          {/* Archive / Unarchive Action */}
+          <DropdownMenuItem
+            onClick={handleToggleArchive}
+            className="text-xs cursor-pointer"
+            data-testid={`note-archive-btn-${note.note_id}`}
+          >
+            {isArchived ? (
+              <>
+                <ArchiveRestore className="w-3.5 h-3.5 mr-2 text-emerald-500" />
+                <span>Arşivden Çıkar</span>
+              </>
+            ) : (
+              <>
+                <Archive className="w-3.5 h-3.5 mr-2 text-amber-500" />
+                <span>Arşivle</span>
+              </>
+            )}
+          </DropdownMenuItem>
+
+          {/* Encryption Action - Disabled when archived */}
+          {!isArchived && (
+            <DropdownMenuItem
+              onClick={() => setEncryptOpen(true)}
+              className="text-xs cursor-pointer text-amber-600 dark:text-amber-400"
+              data-testid={`note-encrypt-btn-${note.note_id}`}
+            >
+              {isEncrypted ? (
+                <>
+                  <Key className="w-3.5 h-3.5 mr-2 text-amber-500" />
+                  <span>Parola Kilidini Yönet</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5 mr-2 text-amber-500" />
+                  <span>Parola ile Kilitle</span>
+                </>
+              )}
+            </DropdownMenuItem>
+          )}
+
+          {/* Split Action: cut the note into several notes right inside the card */}
+          {!editing && canSplitNote(note) && (
+            <DropdownMenuItem
+              onClick={() => setSplitting(true)}
+              className="text-xs cursor-pointer text-amber-700 dark:text-amber-400"
+              data-testid={`note-split-btn-${note.note_id}`}
+            >
+              <Scissors className="w-3.5 h-3.5 mr-2" />
+              Notu Böl
+            </DropdownMenuItem>
+          )}
+
+          {/* Edit Action - Disabled when archived */}
+          {!isArchived && (
+            <DropdownMenuItem
+              onClick={() => {
+                if (!editing) {
+                  setContent(extractCommentsFromContent(note.content).mainContent);
+                  setSplitting(false);
+                }
+                setEditing(!editing);
+              }}
+              className="text-xs cursor-pointer"
+              data-testid={`note-edit-btn-${note.note_id}`}
+            >
+              <Edit3 className="w-3.5 h-3.5 mr-2 text-muted-foreground" />
+              {editing ? "Düzenlemeyi Kapat" : "Düzenle"}
+            </DropdownMenuItem>
+          )}
+
+          {/* Delete Action - Disabled when archived */}
+          {!isArchived && (
+            <DropdownMenuItem
+              onClick={() => {
+                // Deleting is permanent (versions and relations go with it), so ask first
+                if (window.confirm(`"${note.title || "Başlıksız not"}" kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`)) onDelete(note.note_id);
+              }}
+              className="text-xs text-destructive hover:text-destructive cursor-pointer"
+              data-testid={`note-delete-btn-${note.note_id}`}
+            >
+              <Trash2 className="w-3.5 h-3.5 mr-2" />
+              Sil
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+
   return (
     <article
       onDoubleClick={(e) => {
@@ -380,7 +535,9 @@ export default function NoteCard({
           setEditing(true);
         }
       }}
-      className={`relative group rounded-xl border transition-all duration-200 p-3.5 sm:p-5 cursor-default ${
+      className={`relative group rounded-xl border transition-all duration-200 cursor-default ${
+        showMedia ? "overflow-hidden" : "p-3.5 sm:p-5"
+      } ${mediaView === "grid" && !showMedia ? "col-span-full [column-span:all]" : ""} ${
         isArchived
           ? "opacity-60 grayscale-[40%] bg-muted/30 border-dashed border-border/80 hover:opacity-85 hover:grayscale-[15%]"
           : note.pinned
@@ -389,6 +546,30 @@ export default function NoteCard({
       }`}
       data-testid={`note-card-${note.note_id}`}
     >
+      {showMedia && media ? (
+        <MediaNoteBody
+          note={note}
+          media={media}
+          view={mediaView}
+          detailPath={detailPath}
+          location={loc}
+          actions={actions}
+          extras={
+            areaIds.length > 0 || mediaComments > 0 || (note.drive_files?.length ?? 0) > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {areaIds.length > 0 && <NoteAreasBar variant="card" noteId={note.note_id} value={areaIds} onChange={setAreaIds} disabled={isArchived} />}
+                {(note.drive_files?.length ?? 0) > 0 && <DriveFileChips files={note.drive_files || []} />}
+                {mediaComments > 0 && (
+                  <Link to={detailPath} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
+                    <MessageSquare className="h-3 w-3" /> {mediaComments} yorum
+                  </Link>
+                )}
+              </div>
+            ) : null
+          }
+        />
+      ) : (
+        <>
       {/* Top Header Row */}
       <div className="flex items-start justify-between gap-3 mb-2.5">
         <div className="min-w-0 flex-1">
@@ -541,141 +722,7 @@ export default function NoteCard({
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex items-center gap-1 shrink-0">
-          {!isArchived && (
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleTogglePin}
-              className={`h-9 w-9 sm:h-7 sm:w-7 rounded-lg sm:rounded-md cursor-pointer ${
-                note.pinned
-                  ? "text-primary hover:text-primary/80"
-                  : "text-muted-foreground hover:text-foreground opacity-80 sm:opacity-60 group-hover:opacity-100"
-              }`}
-              data-testid={`pin-btn-${note.note_id}`}
-              title={note.pinned ? "Sabitlemeyi Kaldır" : "Panoya Sabitle"}
-            >
-              <Pin className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${note.pinned ? "fill-primary" : ""}`} strokeWidth={1.5} />
-            </Button>
-          )}
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg sm:rounded-md text-muted-foreground hover:text-foreground opacity-80 sm:opacity-60 group-hover:opacity-100 cursor-pointer"
-                data-testid={`note-menu-btn-${note.note_id}`}
-              >
-                <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44 bg-popover border-border p-1 shadow-lg">
-              <DropdownMenuItem asChild className="text-xs cursor-pointer">
-                <Link to={detailPath} data-testid={`note-detail-link-${note.note_id}`}>
-                  <ExternalLink className="w-3.5 h-3.5 mr-2 text-muted-foreground" />
-                  Detay Sayfası
-                </Link>
-              </DropdownMenuItem>
-
-              {/* Version History Action */}
-              <DropdownMenuItem
-                onClick={() => setVersionsOpen(true)}
-                className="text-xs cursor-pointer"
-                data-testid={`note-versions-btn-${note.note_id}`}
-              >
-                <History className="w-3.5 h-3.5 mr-2 text-primary" />
-                Versiyon Geçmişi
-              </DropdownMenuItem>
-
-              {/* Archive / Unarchive Action */}
-              <DropdownMenuItem
-                onClick={handleToggleArchive}
-                className="text-xs cursor-pointer"
-                data-testid={`note-archive-btn-${note.note_id}`}
-              >
-                {isArchived ? (
-                  <>
-                    <ArchiveRestore className="w-3.5 h-3.5 mr-2 text-emerald-500" />
-                    <span>Arşivden Çıkar</span>
-                  </>
-                ) : (
-                  <>
-                    <Archive className="w-3.5 h-3.5 mr-2 text-amber-500" />
-                    <span>Arşivle</span>
-                  </>
-                )}
-              </DropdownMenuItem>
-
-              {/* Encryption Action - Disabled when archived */}
-              {!isArchived && (
-                <DropdownMenuItem
-                  onClick={() => setEncryptOpen(true)}
-                  className="text-xs cursor-pointer text-amber-600 dark:text-amber-400"
-                  data-testid={`note-encrypt-btn-${note.note_id}`}
-                >
-                  {isEncrypted ? (
-                    <>
-                      <Key className="w-3.5 h-3.5 mr-2 text-amber-500" />
-                      <span>Parola Kilidini Yönet</span>
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-3.5 h-3.5 mr-2 text-amber-500" />
-                      <span>Parola ile Kilitle</span>
-                    </>
-                  )}
-                </DropdownMenuItem>
-              )}
-
-              {/* Split Action: cut the note into several notes right inside the card */}
-              {!editing && canSplitNote(note) && (
-                <DropdownMenuItem
-                  onClick={() => setSplitting(true)}
-                  className="text-xs cursor-pointer text-amber-700 dark:text-amber-400"
-                  data-testid={`note-split-btn-${note.note_id}`}
-                >
-                  <Scissors className="w-3.5 h-3.5 mr-2" />
-                  Notu Böl
-                </DropdownMenuItem>
-              )}
-
-              {/* Edit Action - Disabled when archived */}
-              {!isArchived && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    if (!editing) {
-                      setContent(extractCommentsFromContent(note.content).mainContent);
-                      setSplitting(false);
-                    }
-                    setEditing(!editing);
-                  }}
-                  className="text-xs cursor-pointer"
-                  data-testid={`note-edit-btn-${note.note_id}`}
-                >
-                  <Edit3 className="w-3.5 h-3.5 mr-2 text-muted-foreground" />
-                  {editing ? "Düzenlemeyi Kapat" : "Düzenle"}
-                </DropdownMenuItem>
-              )}
-
-              {/* Delete Action - Disabled when archived */}
-              {!isArchived && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    // Deleting is permanent (versions and relations go with it), so ask first
-                    if (window.confirm(`"${note.title || "Başlıksız not"}" kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`)) onDelete(note.note_id);
-                  }}
-                  className="text-xs text-destructive hover:text-destructive cursor-pointer"
-                  data-testid={`note-delete-btn-${note.note_id}`}
-                >
-                  <Trash2 className="w-3.5 h-3.5 mr-2" />
-                  Sil
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        <div className="flex items-center gap-1 shrink-0">{actions}</div>
       </div>
 
       {/* Encryption Status Bar (When Unlocked) */}
@@ -899,6 +946,9 @@ export default function NoteCard({
               }}
             />
           )}
+        </>
+      )}
+
         </>
       )}
 

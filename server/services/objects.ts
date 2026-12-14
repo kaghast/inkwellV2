@@ -13,6 +13,7 @@ import { resolveTargetSpace, AccessError, itemSpaceFor } from "./workspaces";
 import { syncWikilinkRelations } from "./relations";
 import { recordEvent } from "./analytics";
 import { scheduleEmbedding } from "./embeddings";
+import { mediaTypeOf } from "../../src/lib/mediaNotes";
 import { appendTextToBlokContent, ensureBlokJson } from "../../src/lib/blokContent";
 
 export interface NewObjectInput {
@@ -54,6 +55,7 @@ export async function createObject(userId: string, input: NewObjectInput) {
   await ensurePeople(userId, peopleArr, itemSpace);
 
   let typeId = input.note_type_id && input.note_type_id !== PLAIN_TYPE_ID && input.note_type_id !== "default" ? input.note_type_id : null;
+  if (!typeId) typeId = mediaTypeOf(content);
   if (typeId && !(await assignableTypeIds(userId)).has(typeId)) throw new AccessError(400, "Geçersiz nesne tipi");
   if (typeId === CARD_TYPE_ID && !customFields.kanban_column) customFields.kanban_column = "todo";
 

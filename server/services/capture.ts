@@ -5,7 +5,7 @@
 // is down, and "save without AI" is always possible.
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, areas, captures, files, noteTypes, notes, people as peopleTable, tags as tagsTable, type CaptureSuggestion } from "../../src/db/index";
-import { DAILY_TYPE_ID, PLAIN_TYPE_ID, SYSTEM_OBJECT_TYPES, SYSTEM_TYPE_BY_ID, isJournalPageType } from "../../src/lib/objectTypes";
+import { BOOKMARK_TYPE_ID, DAILY_TYPE_ID, IMAGE_TYPE_ID, PLAIN_TYPE_ID, isMediaType, SYSTEM_OBJECT_TYPES, SYSTEM_TYPE_BY_ID, isJournalPageType } from "../../src/lib/objectTypes";
 import { activeProvider, extractWithFallback } from "../ai";
 import { areaChoices, buildAutoTagPrompt, imageTitle, parseAutoTagReply, ruleTags, type AutoTagInput } from "./autoTag";
 import type { TypeOption } from "../ai/types";
@@ -120,7 +120,8 @@ async function typeOptions(userId: string): Promise<TypeOption[]> {
     .from(noteTypes)
     .where(eq(noteTypes.userId, userId));
   return [
-    ...SYSTEM_OBJECT_TYPES.filter((t) => !isJournalPageType(t.type_id)).map((t) => ({ type_id: t.type_id, key: t.key, name: t.name, description: t.description })),
+    // Media types follow from the content, the model does not pick them
+    ...SYSTEM_OBJECT_TYPES.filter((t) => !isJournalPageType(t.type_id) && !isMediaType(t.type_id)).map((t) => ({ type_id: t.type_id, key: t.key, name: t.name, description: t.description })),
     ...userTypes.map((t: any) => ({ type_id: t.id, key: t.id, name: t.name, description: t.description || undefined })),
   ];
 }
@@ -172,7 +173,10 @@ export async function processCapture(captureId: string) {
       link: linkCtx,
       file,
     }, userId);
-    const typeId = types.find((t) => t.key === extraction.type_key)?.type_id || PLAIN_TYPE_ID;
+    let typeId = types.find((t) => t.key === extraction.type_key)?.type_id || PLAIN_TYPE_ID;
+    // A lone link or picture has a type of its own, unless something more telling was found (a paper, a book…)
+    if (!file && isBareUrl(cap) && [PLAIN_TYPE_ID, "type_article", "type_reference"].includes(typeId)) typeId = BOOKMARK_TYPE_ID;
+    if (file && /^image\//.test(file.content_type) && !cap.rawUrl && [PLAIN_TYPE_ID, "type_file"].includes(typeId)) typeId = IMAGE_TYPE_ID;
 
     const candidates = await db
       .select({ id: notes.noteId, title: notes.title, tags: notes.tags, people: notes.people })
@@ -490,7 +494,7 @@ export async function autoSaveCapture(userId: string, captureId: string) {
   const obj = await createObject(userId, {
     title: title.slice(0, 200),
     content,
-    note_type_id: PLAIN_TYPE_ID,
+    note_type_id: bookmark ? BOOKMARK_TYPE_ID : IMAGE_TYPE_ID,
     date: cap.capturedOn,
     space_id: cap.spaceId,
     area_ids: areaId ? [areaId] : [],

@@ -160,6 +160,7 @@ export interface Note {
   period?: "day" | "week" | "month"; // what `date` stands for; missing = day
   drive_files?: DriveFileRef[]; // linked Google Drive files
   space_id?: string | null; // Space (Çalışma Alanı) the object belongs to
+  cover?: string | null; // cover picture of an imported bookmark (lists only)
   pinned: boolean;
   archived?: boolean;
   is_encrypted?: boolean;
