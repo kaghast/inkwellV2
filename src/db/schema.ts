@@ -11,6 +11,8 @@ export const users = pgTable('users', {
   authProvider: text('auth_provider').default('email').notNull(),
   /** Set by a platform admin; a disabled user cannot sign in or use the API. */
   disabled: boolean('disabled').default(false).notNull(),
+  /** Platform admin: may use /admin. Set only in the database, never through the API. */
+  isAdmin: boolean('is_admin').default(false).notNull(),
   lastLoginAt: timestamp('last_login_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updated_at: timestamp('updated_at').defaultNow().notNull(),
@@ -617,6 +619,8 @@ export const subscriptions = pgTable('subscriptions', {
   workspaceId: text('workspace_id').primaryKey(),
   planKey: text('plan_key').notNull(),
   period: text('period').default('month').notNull(), // month | year
+  /** When the current plan began; renewals keep it, a plan change or a lapse resets it. */
+  startedAt: timestamp('started_at'),
   currentPeriodEnd: timestamp('current_period_end'),
   source: text('source').default('payment').notNull(), // payment | admin
   note: text('note'),

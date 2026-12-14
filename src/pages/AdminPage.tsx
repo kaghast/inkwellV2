@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Loader2, Plus, Search } from "lucide-react";
-import PageShell from "@/components/PageShell";
+import PageShell, { Empty, Section } from "@/components/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatApiError } from "@/lib/api";
-import { saasApi, formatLimit, formatMoney, LIMIT_LABEL, PAYMENT_STATUS, type Plan, type PlanLimits } from "@/lib/saasApi";
+import PlanDialog, { type PlanTarget } from "@/components/admin/PlanDialog";
+import { daysLeft, fmtDate, memberFor } from "@/components/admin/membership";
+import { saasApi, ADMIN_PAGE_SIZE, formatLimit, formatMoney, LIMIT_LABEL, PAYMENT_STATUS, type Plan, type PlanLimits, type Subscription } from "@/lib/saasApi";
 
 type Tab = "overview" | "users" | "teams" | "plans" | "payments" | "audit";
 const TABS: Array<[Tab, string]> = [
@@ -19,41 +21,30 @@ const TABS: Array<[Tab, string]> = [
   ["audit", "Kayıtlar"],
 ];
 
-const fmtDate = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString("tr-TR") : "—");
-
-/** Grant a plan to a workspace by hand (with an end date or open-ended), or clear it. */
-function SubscriptionEditor({ workspaceId, current, plans, onDone }: { workspaceId: string; current: string; plans: Plan[]; onDone: () => void }) {
-  const [plan, setPlan] = useState(current);
-  const [end, setEnd] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function save(clear = false) {
-    setBusy(true);
-    try {
-      if (clear) await saasApi.adminClearSubscription(workspaceId);
-      else await saasApi.adminSetSubscription(workspaceId, { plan_key: plan, period_end: end || null, note: "Yönetim panelinden" });
-      toast.success(clear ? "Abonelik kaldırıldı; varsayılan pakete döndü" : "Paket tanımlandı");
-      onDone();
-    } catch (e) {
-      toast.error(formatApiError(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+/** Current plan with its start, end and the time left. */
+function PlanCell({ name, subscription, onChange }: { name: string; subscription: Subscription | null; onChange: () => void }) {
+  const sub = subscription?.active ? subscription : null;
+  const left = sub?.current_period_end ? daysLeft(sub.current_period_end) : null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <select className="h-7 rounded-md border border-border bg-background px-1 text-xs" value={plan} onChange={(e) => setPlan(e.target.value)} aria-label="Paket">
-        {plans.map((p) => (
-          <option key={p.plan_key} value={p.plan_key}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} className="h-7 w-auto text-xs" aria-label="Bitiş tarihi" title="Boş bırakılırsa süresiz" />
-      <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => save(false)}>
-        Uygula
-      </Button>
-      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => save(true)} title="Varsayılan pakete döndür">
-        Kaldır
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0 space-y-0.5">
+        <div className="font-medium">
+          {name}
+          {sub && <span className="ml-1.5 font-normal text-muted-foreground">{sub.source === "admin" ? "elle tanımlı" : sub.period === "year" ? "yıllık" : "aylık"}</span>}
+        </div>
+        {sub ? (
+          <>
+            <div className="whitespace-nowrap text-muted-foreground">
+              {fmtDate(sub.started_at)} – {sub.current_period_end ? fmtDate(sub.current_period_end) : "süresiz"}
+            </div>
+            {left !== null && <div className={left <= 7 ? "font-medium text-red-600 dark:text-red-400" : ""}>{left} gün kaldı</div>}
+          </>
+        ) : (
+          subscription?.current_period_end && <div className="text-muted-foreground">Önceki abonelik {fmtDate(subscription.current_period_end)} tarihinde bitti</div>
+        )}
+      </div>
+      <Button size="sm" variant="outline" className="h-7 shrink-0 px-2 text-xs" onClick={onChange} data-testid="admin-plan-change">
+        Değiştir
       </Button>
     </div>
   );
@@ -149,13 +140,16 @@ function PlanForm({ initial, onSaved, onCancel }: { initial: Plan | null; onSave
   );
 }
 
-/** /admin — SaaS operator panel (INKWELL_ADMIN_EMAILS only). */
+/** /admin — SaaS operator panel (platform admins only). */
 export default function AdminPage() {
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [stats, setStats] = useState<any>(null);
   const [users, setUsers] = useState<{ total: number; users: any[] } | null>(null);
   const [q, setQ] = useState("");
+  // What the list shows: the submitted search, the plan filter and the page
+  const [list, setList] = useState({ q: "", plan: "", offset: 0 });
+  const [planTarget, setPlanTarget] = useState<PlanTarget | null>(null);
   const [teams, setTeams] = useState<any[] | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [editing, setEditing] = useState<Plan | "new" | null>(null);
@@ -173,11 +167,11 @@ export default function AdminPage() {
     const err = (e: unknown) => toast.error(formatApiError(e));
     saasApi.adminPlans().then(setPlans).catch(err);
     if (tab === "overview") saasApi.adminStats().then(setStats).catch(err);
-    if (tab === "users") saasApi.adminUsers(q).then(setUsers).catch(err);
+    if (tab === "users") saasApi.adminUsers(list.q, list.offset, list.plan).then(setUsers).catch(err);
     if (tab === "teams") saasApi.adminWorkspaces().then(setTeams).catch(err);
     if (tab === "payments") saasApi.adminPayments().then(setPayments).catch(err);
     if (tab === "audit") saasApi.adminAudit().then(setAudit).catch(err);
-  }, [tab, q]);
+  }, [tab, list]);
 
   useEffect(() => {
     if (allowed) load();
@@ -217,14 +211,16 @@ export default function AdminPage() {
         </div>
 
         {tab === "overview" && stats && (
-          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="admin-stats">
+          <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="admin-stats">
             {(
               [
-                ["Üye", stats.users],
+                ["Toplam üye", stats.users],
+                ["Son 30 günde yeni üye", stats.new_users_30d],
                 ["Son 30 günde giriş", stats.active_users_30d],
                 ["Devre dışı", stats.disabled_users],
                 ["Ekip çalışma alanı", stats.team_workspaces],
-                ["Etkin abonelik", stats.active_subscriptions],
+                ["Ücretli pakette etkin abonelik", stats.active_subscriptions],
                 ["Sunucu YZ çağrısı (bu ay)", stats.server_ai_calls_month],
               ] as Array<[string, number]>
             ).map(([label, v]) => (
@@ -240,24 +236,77 @@ export default function AdminPage() {
               </div>
             </div>
           </div>
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <Section title="Üyelerin paketleri">
+              <ul className="space-y-1 text-sm" data-testid="admin-plan-counts">
+                {stats.members_by_plan.map((p: any) => (
+                  <li key={p.plan_key}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-muted/60"
+                      onClick={() => {
+                        setQ("");
+                        setList({ q: "", plan: p.plan_key, offset: 0 });
+                        setTab("users");
+                      }}
+                    >
+                      <span>{p.name}</span>
+                      <span className="font-semibold tabular-nums">{p.members.toLocaleString("tr-TR")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+            <Section title={`${stats.expiring_days} gün içinde bitecekler`}>
+              {stats.expiring.length === 0 ? (
+                <Empty>Yakında bitecek abonelik yok.</Empty>
+              ) : (
+                <ul className="divide-y divide-border/60 text-sm" data-testid="admin-expiring">
+                  {stats.expiring.map((x: any) => (
+                    <li key={x.workspace_id} className="flex items-center justify-between gap-3 px-2 py-1.5">
+                      <span className="min-w-0 truncate">{x.team ? `${x.team} (ekip)` : x.email}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {x.plan_name} · {fmtDate(x.current_period_end)} · {daysLeft(x.current_period_end)} gün
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Section>
+          </div>
+          </div>
         )}
 
         {tab === "users" && (
           <div className="space-y-3">
             <form
-              className="flex max-w-md items-center gap-2"
+              className="flex max-w-xl flex-wrap items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                load();
+                setList({ ...list, q: q.trim(), offset: 0 });
               }}
             >
-              <div className="relative flex-1">
+              <div className="relative min-w-[180px] flex-1">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="E-posta ya da ad" className="h-8 pl-8 text-sm" />
               </div>
               <Button size="sm" variant="outline" type="submit">
                 Ara
               </Button>
+              <select
+                className="h-8 rounded-md border border-border bg-background px-2 text-sm"
+                value={list.plan}
+                onChange={(e) => setList({ ...list, plan: e.target.value, offset: 0 })}
+                aria-label="Pakete göre süz"
+                data-testid="admin-plan-filter"
+              >
+                <option value="">Tüm paketler</option>
+                {plans.map((p) => (
+                  <option key={p.plan_key} value={p.plan_key}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
             </form>
             {users && (
               <div className="overflow-x-auto rounded-xl border border-border">
@@ -265,13 +314,20 @@ export default function AdminPage() {
                   <thead className="bg-muted/50 text-left text-muted-foreground">
                     <tr>
                       <th className="px-3 py-2">Üye</th>
-                      <th className="px-3 py-2">Kayıt / son giriş</th>
+                      <th className="px-3 py-2">Üyelik</th>
+                      <th className="px-3 py-2">Paket ve süresi</th>
                       <th className="px-3 py-2">Kullanım</th>
-                      <th className="px-3 py-2">Paket</th>
                       <th className="px-3 py-2">Durum</th>
                     </tr>
                   </thead>
                   <tbody>
+                    {users.users.length === 0 && (
+                      <tr>
+                        <td className="px-3 py-3 text-muted-foreground" colSpan={5}>
+                          Bu aramaya uyan üye yok.
+                        </td>
+                      </tr>
+                    )}
                     {users.users.map((u) => (
                       <tr key={u.user_id} className="border-t border-border align-top" data-testid="admin-user-row">
                         <td className="px-3 py-2">
@@ -279,21 +335,21 @@ export default function AdminPage() {
                           <div className="text-muted-foreground">{u.email}</div>
                           {u.is_admin && <span className="text-[10px] text-primary">platform yöneticisi</span>}
                         </td>
-                        <td className="px-3 py-2">
-                          {fmtDate(u.created_at)}
-                          <br />
-                          <span className="text-muted-foreground">{fmtDate(u.last_login_at)}</span>
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <div>{fmtDate(u.created_at)}</div>
+                          <div className="text-muted-foreground">{memberFor(u.created_at)}</div>
+                          <div className="text-muted-foreground">Son giriş: {fmtDate(u.last_login_at)}</div>
+                        </td>
+                        <td className="min-w-[250px] px-3 py-2">
+                          <PlanCell
+                            name={u.plan_name}
+                            subscription={u.subscription}
+                            onChange={() => setPlanTarget({ workspace_id: u.workspace_id, label: u.email, plan_key: u.plan_key, subscription: u.subscription })}
+                          />
                         </td>
                         <td className="px-3 py-2">
                           {u.usage.objects} nesne · {u.usage.storage_mb} MB · {u.usage.ai_calls_month} YZ
                           {u.team_count ? ` · ${u.team_count} ekip` : ""}
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="mb-1">
-                            {u.plan_name}
-                            {u.subscription?.current_period_end ? ` · ${fmtDate(u.subscription.current_period_end)}` : ""}
-                          </div>
-                          <SubscriptionEditor workspaceId={u.workspace_id} current={u.plan_key} plans={plans} onDone={load} />
                         </td>
                         <td className="px-3 py-2">
                           <Button size="sm" variant={u.disabled ? "outline" : "ghost"} className="h-7 px-2 text-xs" onClick={() => toggleUser(u)} disabled={u.is_admin} data-testid="admin-user-toggle">
@@ -304,9 +360,22 @@ export default function AdminPage() {
                     ))}
                   </tbody>
                 </table>
-                <p className="px-3 py-2 text-[11px] text-muted-foreground">
-                  {users.users.length} / {users.total} üye gösteriliyor
-                </p>
+                <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+                  <span data-testid="admin-users-count">
+                    {users.users.length ? `${list.offset + 1}–${list.offset + users.users.length} / ` : ""}
+                    {users.total} üye
+                  </span>
+                  {users.total > ADMIN_PAGE_SIZE && (
+                    <span className="flex gap-1">
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={list.offset === 0} onClick={() => setList({ ...list, offset: Math.max(0, list.offset - ADMIN_PAGE_SIZE) })}>
+                        Önceki
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={list.offset + users.users.length >= users.total} onClick={() => setList({ ...list, offset: list.offset + ADMIN_PAGE_SIZE })}>
+                        Sonraki
+                      </Button>
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -339,8 +408,11 @@ export default function AdminPage() {
                       {t.usage.members} üye · {t.usage.objects} nesne
                     </td>
                     <td className="px-3 py-2">
-                      <div className="mb-1">{t.plan_name}</div>
-                      <SubscriptionEditor workspaceId={t.workspace_id} current={t.plan_key} plans={plans} onDone={load} />
+                      <PlanCell
+                        name={t.plan_name}
+                        subscription={t.subscription}
+                        onChange={() => setPlanTarget({ workspace_id: t.workspace_id, label: `${t.name} (ekip)`, plan_key: t.plan_key, subscription: t.subscription })}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -449,6 +521,17 @@ export default function AdminPage() {
           </ul>
         )}
       </div>
+      {planTarget && (
+        <PlanDialog
+          target={planTarget}
+          plans={plans}
+          onClose={() => setPlanTarget(null)}
+          onSaved={() => {
+            setPlanTarget(null);
+            load();
+          }}
+        />
+      )}
     </PageShell>
   );
 }

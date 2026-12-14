@@ -161,6 +161,8 @@ describe("SaaS: plans, iyzico, teams, admin", { skip: !BASE || !STUB_PORT }, () 
     const after1 = (await a("GET", "/billing")).body;
     assert.equal(after1.plan.plan_key, "pro");
     assert.equal(after1.subscription.active, true);
+    const started1 = after1.subscription.started_at;
+    assert.ok(Math.abs(new Date(started1).getTime() - Date.now()) < 60_000, "the plan starts now");
     const end1 = new Date(after1.subscription.current_period_end).getTime();
     assert.ok(end1 > Date.now() + 27 * 86400e3 && end1 < Date.now() + 32 * 86400e3);
     assert.equal(after1.payments[0].status, "paid");
@@ -173,7 +175,9 @@ describe("SaaS: plans, iyzico, teams, admin", { skip: !BASE || !STUB_PORT }, () 
 
     // Paying again for the same plan extends from the current end
     await pay(a, "pro", "month");
-    const end2 = new Date((await a("GET", "/billing")).body.subscription.current_period_end).getTime();
+    const after2 = (await a("GET", "/billing")).body;
+    assert.equal(after2.subscription.started_at, started1, "a renewal keeps the start date");
+    const end2 = new Date(after2.subscription.current_period_end).getTime();
     assert.ok(end2 > end1 + 27 * 86400e3);
     assert.equal(badAuthCalls, 0, "every request to iyzico carried a valid IYZWSv2 signature");
   });
@@ -211,8 +215,25 @@ describe("SaaS: plans, iyzico, teams, admin", { skip: !BASE || !STUB_PORT }, () 
     const users = (await admin("GET", `/admin/users?q=${encodeURIComponent(c.email)}`)).body;
     assert.equal(users.users.length, 1);
     const cu = users.users[0];
+    assert.equal(cu.plan_key, "free");
+    assert.equal((await admin("PUT", `/admin/workspaces/${cu.workspace_id}/subscription`, { plan_key: key, period_end: "2020-01-01" })).status, 400, "an end date in the past is refused");
     const set = await admin("PUT", `/admin/workspaces/${cu.workspace_id}/subscription`, { plan_key: key, period_end: null, note: "test" });
     assert.equal(set.status, 200, JSON.stringify(set.body));
+
+    // Start date, plan filter and overview follow the change
+    assert.ok(set.body.subscription.started_at);
+    const onTiny = (await admin("GET", `/admin/users?plan=${key}`)).body;
+    assert.equal(onTiny.total, 1);
+    assert.equal(onTiny.users[0].user_id, cu.user_id);
+    const soon = new Date(Date.now() + 5 * 86400e3).toISOString();
+    const again = await admin("PUT", `/admin/workspaces/${cu.workspace_id}/subscription`, { plan_key: key, period_end: soon });
+    assert.equal(again.body.subscription.started_at, set.body.subscription.started_at, "a new end date keeps the start");
+    const s2 = (await admin("GET", "/admin/stats")).body;
+    assert.equal(s2.members_by_plan.find((p: any) => p.plan_key === key).members, 1);
+    assert.equal(s2.members_by_plan.reduce((n: number, p: any) => n + p.members, 0), s2.users, "every member is counted once");
+    assert.ok(s2.expiring.some((x: any) => x.workspace_id === cu.workspace_id));
+    assert.equal((await c("PATCH", "/auth/me", { is_admin: true })).status >= 400, true);
+    assert.equal((await c("GET", "/admin/me")).body.is_admin, false, "a member cannot become an admin");
 
     // Quota: the third object is refused with 402; nothing is deleted
     const n1 = await c("POST", "/notes", { title: "Bir", content: "" });

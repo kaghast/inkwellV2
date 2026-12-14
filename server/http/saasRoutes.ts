@@ -1,7 +1,7 @@
 // Phase 3a API: billing (plans, usage, iyzico Checkout Form), team
 // workspaces and invitations, and the platform admin panel. Mounted under
-// /api by server.ts. Admin routes answer 404 to everyone who is not listed
-// in INKWELL_ADMIN_EMAILS, so their existence is not revealed.
+// /api by server.ts. Admin routes answer 404 to everyone who is not a platform
+// admin (see services/admin.ts), so their existence is not revealed.
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { handle, parse, uid, rateLimit, id, type AuthedRequest } from "../lib/http";
@@ -14,7 +14,7 @@ import {
   inviteMember, revokeInvitation, invitationPreview, acceptInvitation,
 } from "../services/teams";
 import { AccessError } from "../services/workspaces";
-import { isPlatformAdminEmail, adminStats, adminUsers, adminWorkspaces, adminSetUserDisabled, adminUserDetail, adminAudit } from "../services/admin";
+import { isPlatformAdmin, adminStats, adminUsers, adminWorkspaces, adminSetUserDisabled, adminUserDetail, adminAudit } from "../services/admin";
 
 const role = z.enum(["admin", "editor", "commenter", "viewer"]);
 const money = z.union([z.string(), z.number()]).transform((v) => String(v).trim().replace(",", "."));
@@ -116,9 +116,9 @@ export function createSaasRouter(auth: RequestHandler) {
   r.post("/invitations/:token/accept", rateLimit("invite-accept", 10), handle(async (req) => acceptInvitation(uid(req), req.params.token)));
 
   // ---------------------------------------------------------------- admin
-  r.get("/admin/me", handle(async (req) => ({ is_admin: isPlatformAdminEmail((req as AuthedRequest).user?.email) })));
+  r.get("/admin/me", handle(async (req) => ({ is_admin: isPlatformAdmin((req as AuthedRequest).user) })));
   const adminOnly = (req: Request, res: Response, next: NextFunction) => {
-    if (!isPlatformAdminEmail((req as AuthedRequest).user?.email)) return res.status(404).json({ detail: "Bulunamadı" });
+    if (!isPlatformAdmin((req as AuthedRequest).user)) return res.status(404).json({ detail: "Bulunamadı" });
     next();
   };
   r.use("/admin", adminOnly);
@@ -126,8 +126,8 @@ export function createSaasRouter(auth: RequestHandler) {
   r.get(
     "/admin/users",
     handle(async (req) => {
-      const q = parse(z.object({ q: z.string().max(200).default(""), limit: z.coerce.number().int().min(1).max(200).default(100), offset: z.coerce.number().int().min(0).default(0) }), req.query);
-      return adminUsers(q.q, q.limit, q.offset);
+      const q = parse(z.object({ q: z.string().max(200).default(""), limit: z.coerce.number().int().min(1).max(200).default(100), offset: z.coerce.number().int().min(0).default(0), plan: id.optional() }), req.query);
+      return adminUsers(q.q, q.limit, q.offset, q.plan);
     })
   );
   r.get("/admin/users/:id", handle(async (req) => adminUserDetail(req.params.id)));

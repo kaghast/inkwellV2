@@ -1475,3 +1475,25 @@ describe("Raindrop backup import", () => {
     assert.throws(() => parseRaindropBackup("a,b\n1,2", "x.csv"), /Raindrop/);
   });
 });
+
+// --------------------------------------------------- admin panel dates
+import { addMonths as addCalendarMonths, daysLeft, endOfLocalDay, memberFor } from "../src/components/admin/membership";
+
+describe("admin panel: membership dates", () => {
+  const now = new Date(2026, 11, 14, 12, 0, 0);
+  test("how long someone has been a member", () => {
+    assert.equal(memberFor(new Date(2026, 11, 14, 9), now), "bugün katıldı");
+    assert.equal(memberFor(new Date(2026, 11, 2, 9), now), "12 gündür üye");
+    assert.equal(memberFor(new Date(2026, 6, 14, 9), now), "5 aydır üye");
+    assert.equal(memberFor(new Date(2026, 10, 15, 9), now), "29 gündür üye", "an unfinished month is not counted");
+    assert.equal(memberFor(new Date(2024, 8, 1), now), "2 yıl 3 aydır üye");
+    assert.equal(memberFor(new Date(2024, 11, 14, 9), now), "2 yıldır üye");
+  });
+  test("days left and end dates", () => {
+    assert.equal(daysLeft(new Date(2026, 11, 15, 13), now), 2, "a started day counts");
+    assert.equal(daysLeft(new Date(2026, 11, 1), now), 0);
+    assert.equal(addCalendarMonths(new Date(2027, 0, 31), 1).getDate(), 28);
+    const end = endOfLocalDay("2026-12-31");
+    assert.deepEqual([end.getFullYear(), end.getMonth(), end.getDate(), end.getHours()], [2026, 11, 31, 23]);
+  });
+});

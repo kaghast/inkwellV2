@@ -6,7 +6,7 @@ import { z, ZodError, type ZodTypeAny } from "zod";
 import { AccessError } from "../services/workspaces";
 
 export interface AuthedRequest extends Request {
-  user?: { userId: string; email: string; name: string };
+  user?: { userId: string; email: string; name: string; isAdmin?: boolean };
 }
 
 export function uid(req: Request): string {

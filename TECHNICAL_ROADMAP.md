@@ -167,7 +167,7 @@ Out of scope: handwriting/stylus (Phase 6), shared journals (Phases 3–4), deco
 6. Security: cookie-only sessions + CSRF token, session table/revocation, rate limits on auth, upload sniffing, audit log, real optional E2E encryption for locked notes (AES-GCM + PBKDF2/Argon2id; encrypted notes are excluded from search/AI by design).
 7. Ops: structured logs, health/readiness, error tracking hook, scheduled backups + restore runbook.
 
-Payment provider decision (2026-11-25): **iyzico instead of Stripe**, as **one-time period payments** through the hosted Checkout Form (no stored cards, no automatic renewal). The platform admin is whoever is listed in `INKWELL_ADMIN_EMAILS`.
+Payment provider decision (2026-11-25): **iyzico instead of Stripe**, as **one-time period payments** through the hosted Checkout Form (no stored cards, no automatic renewal). Platform admins are accounts with `users.is_admin` set in the database, plus whoever is listed in `INKWELL_ADMIN_EMAILS`.
 
 ### Phase 3a status (shipped): teams, plans, quotas, iyzico, admin panel
 

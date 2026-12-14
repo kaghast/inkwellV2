@@ -33,6 +33,7 @@ import { createWorkspaceRouter } from "./server/http/workspaceRoutes";
 import { migrateTimelogDurationsToDates, migrateTimelogTagsToNotes, retireCollectionNoteType, timelogReport } from "./server/services/reports";
 import { createSaasRouter } from "./server/http/saasRoutes";
 import { checkQuota } from "./server/services/billing";
+import { grantOwnerAdmin } from "./server/services/admin";
 import { objectRole, visibleObjectsSql } from "./server/services/teams";
 const needsWrite = (need: string) => need !== "read";
 /** Editors may write; deleting a shared object needs its creator or a workspace owner/admin. */
@@ -5037,6 +5038,7 @@ async function startServer() {
     await runOnce("2026_11_28_014_visual_modes_to_blok_blocks", async () => {
       await migrateVisualModesToBlokBlocks();
     });
+    await runOnce("2026_12_14_020_owner_admin", grantOwnerAdmin);
     await runOnce("2026_12_06_016_timelog_tags_to_notes", async () => {
       const r = await migrateTimelogTagsToNotes();
       console.log(`[Migrations] timelog: ${r.notes} notes converted, ${r.skipped} kept their type, ${r.tags} tags made plain`);

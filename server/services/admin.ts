@@ -1,11 +1,13 @@
 // Platform administration (Phase 3a): the SaaS operator manages members
 // (users), plans and subscriptions and sees payments and the audit log.
-// Who is an operator comes only from INKWELL_ADMIN_EMAILS (comma separated);
-// nothing in the database can make someone an operator.
-import { and, desc, eq, gte, ilike, or, sql } from "drizzle-orm";
-import { db, users, workspaces, workspaceMembers, notes, files, aiRuns, payments, auditLogs, subscriptions } from "../../src/db/index";
+// An operator is an account with users.is_admin set in the database, or one
+// listed in INKWELL_ADMIN_EMAILS (comma separated). No API route changes
+// is_admin, so a signed-in user can never promote anyone.
+import crypto from "crypto";
+import { and, asc, desc, eq, gt, gte, ilike, isNull, lte, or, sql } from "drizzle-orm";
+import { db, users, workspaces, workspaceMembers, notes, files, aiRuns, payments, plans, auditLogs, subscriptions } from "../../src/db/index";
 import { AccessError, ensurePersonalWorkspace } from "./workspaces";
-import { audit, effectivePlan, workspaceUsage } from "./billing";
+import { audit, effectivePlan, listPlans, workspaceUsage } from "./billing";
 
 export function adminEmails(env: NodeJS.ProcessEnv = process.env): Set<string> {
   return new Set(
@@ -20,6 +22,52 @@ export function isPlatformAdminEmail(email: string | null | undefined, env: Node
   return Boolean(email) && adminEmails(env).has(String(email).toLowerCase());
 }
 
+export function isPlatformAdmin(user: { email?: string | null; isAdmin?: boolean | null } | null | undefined): boolean {
+  return Boolean(user) && (user!.isAdmin === true || isPlatformAdminEmail(user!.email));
+}
+
+/** SHA-256 of the owner's e-mail: this repository is public, so the address itself is not written here. */
+const OWNER_EMAIL_SHA256 = "67b800b41a463266755bf2b887595a4bad5983654846d8baf9c3d22fb9200d92";
+
+/**
+ * Marks the project owner's account as platform admin. Run through runOnce():
+ * only an account that already exists is promoted, so registering the address
+ * later on some other installation grants nothing.
+ */
+export async function grantOwnerAdmin() {
+  const rows = await db.select({ userId: users.userId, email: users.email }).from(users);
+  const owner = rows.find((u: any) => crypto.createHash("sha256").update(u.email.trim().toLowerCase()).digest("hex") === OWNER_EMAIL_SHA256);
+  if (!owner) {
+    console.log("[Admin] owner account not found in this database; set users.is_admin by hand if needed");
+    return;
+  }
+  await db.update(users).set({ isAdmin: true }).where(eq(users.userId, owner.userId));
+  await audit(null, "admin.granted", "user", owner.userId, { by: "migration" });
+  console.log("[Admin] owner account is now a platform admin");
+}
+
+/** Subscription rows that still count: open-ended or not ended yet. */
+const activeSubscription = (now: Date) => or(isNull(subscriptions.currentPeriodEnd), gt(subscriptions.currentPeriodEnd, now));
+
+/** SQL for a member's effective plan; needs `plans` joined on an active subscription (see withMemberPlan). */
+const memberPlanKey = (defaultKey: string) => sql<string>`coalesce(${plans.planKey}, ${defaultKey})`;
+
+/** Joins each user to the plan of their personal workspace's active subscription (none = default plan). */
+function withMemberPlan(query: any, now: Date) {
+  return query
+    .leftJoin(workspaces, and(eq(workspaces.ownerId, users.userId), eq(workspaces.kind, "personal")))
+    .leftJoin(subscriptions, and(eq(subscriptions.workspaceId, workspaces.workspaceId), activeSubscription(now)))
+    .leftJoin(plans, eq(plans.planKey, subscriptions.planKey));
+}
+
+async function defaultPlanKey(): Promise<string> {
+  const all = await listPlans(true);
+  return (all.find((p) => p.isDefault) || all[0])?.planKey || "free";
+}
+
+/** Subscriptions about to end are shown this many days ahead. */
+const EXPIRING_DAYS = 14;
+
 function monthStart(d = new Date()): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 }
@@ -27,13 +75,30 @@ function monthStart(d = new Date()): Date {
 export async function adminStats() {
   const [u] = await db.select({ n: sql<number>`count(*)` }).from(users);
   const [d] = await db.select({ n: sql<number>`count(*)` }).from(users).where(eq(users.disabled, true));
-  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+  const now = new Date();
+  const since30 = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
+  const [fresh] = await db.select({ n: sql<number>`count(*)` }).from(users).where(gte(users.createdAt, since30));
   const [active] = await db.select({ n: sql<number>`count(*)` }).from(users).where(gte(users.lastLoginAt, since30));
   const [teams] = await db.select({ n: sql<number>`count(*)` }).from(workspaces).where(eq(workspaces.kind, "team"));
   const [paid] = await db
     .select({ n: sql<number>`count(*)` })
     .from(subscriptions)
-    .where(sql`${subscriptions.currentPeriodEnd} IS NULL OR ${subscriptions.currentPeriodEnd} > now()`);
+    .innerJoin(plans, eq(plans.planKey, subscriptions.planKey))
+    .where(and(activeSubscription(now), eq(plans.isDefault, false)));
+  // Members per effective plan (personal workspaces)
+  const defKey = await defaultPlanKey();
+  const perUser = await withMemberPlan(db.select({ key: memberPlanKey(defKey) }).from(users).$dynamic(), now);
+  const counts = new Map<string, number>();
+  for (const r of perUser as any[]) counts.set(r.key, (counts.get(r.key) || 0) + 1);
+  const expiring = await db
+    .select({ sub: subscriptions, wsName: workspaces.name, kind: workspaces.kind, email: users.email, name: users.name, planName: plans.name })
+    .from(subscriptions)
+    .innerJoin(workspaces, eq(workspaces.workspaceId, subscriptions.workspaceId))
+    .innerJoin(plans, eq(plans.planKey, subscriptions.planKey))
+    .leftJoin(users, eq(users.userId, workspaces.ownerId))
+    .where(and(gt(subscriptions.currentPeriodEnd, now), lte(subscriptions.currentPeriodEnd, new Date(now.getTime() + EXPIRING_DAYS * 24 * 3600 * 1000))))
+    .orderBy(asc(subscriptions.currentPeriodEnd))
+    .limit(50);
   const revenue = await db
     .select({ currency: payments.currency, total: sql<string>`coalesce(sum(cast(${payments.amount} as numeric)), 0)::text`, n: sql<number>`count(*)` })
     .from(payments)
@@ -42,6 +107,17 @@ export async function adminStats() {
   const [ai] = await db.select({ n: sql<number>`count(*)` }).from(aiRuns).where(and(eq(aiRuns.keySource, "server"), gte(aiRuns.createdAt, monthStart())));
   return {
     users: Number(u?.n || 0),
+    new_users_30d: Number(fresh?.n || 0),
+    members_by_plan: (await listPlans(true)).map((p) => ({ plan_key: p.planKey, name: p.name, members: counts.get(p.planKey) || 0 })),
+    expiring_days: EXPIRING_DAYS,
+    expiring: expiring.map((r: any) => ({
+      workspace_id: r.sub.workspaceId,
+      team: r.kind === "team" ? r.wsName : null,
+      email: r.email,
+      name: r.name,
+      plan_name: r.planName,
+      current_period_end: r.sub.currentPeriodEnd.toISOString(),
+    })),
     disabled_users: Number(d?.n || 0),
     active_users_30d: Number(active?.n || 0),
     team_workspaces: Number(teams?.n || 0),
@@ -51,17 +127,25 @@ export async function adminStats() {
   };
 }
 
-/** Users with their personal workspace plan and usage, newest first. */
-export async function adminUsers(q = "", limit = 100, offset = 0) {
-  const where = q.trim() ? or(ilike(users.email, `%${q.trim()}%`), ilike(users.name, `%${q.trim()}%`)) : undefined;
-  const rows = await db
-    .select({ userId: users.userId, email: users.email, name: users.name, createdAt: users.createdAt, lastLoginAt: users.lastLoginAt, disabled: users.disabled, authProvider: users.authProvider })
+/** Users with their personal workspace plan and usage, newest first; `planKey` filters by effective plan. */
+export async function adminUsers(q = "", limit = 100, offset = 0, planKey?: string) {
+  const now = new Date();
+  const where = and(
+    q.trim() ? or(ilike(users.email, `%${q.trim()}%`), ilike(users.name, `%${q.trim()}%`)) : undefined,
+    planKey ? sql`${memberPlanKey(await defaultPlanKey())} = ${planKey}` : undefined
+  );
+  const rows = await withMemberPlan(
+    db
+    .select({ userId: users.userId, email: users.email, name: users.name, createdAt: users.createdAt, lastLoginAt: users.lastLoginAt, disabled: users.disabled, isAdmin: users.isAdmin, authProvider: users.authProvider })
     .from(users)
+    .$dynamic(),
+    now
+  )
     .where(where as any)
-    .orderBy(desc(users.createdAt))
+    .orderBy(desc(users.createdAt), users.userId)
     .limit(Math.min(Math.max(limit, 1), 200))
     .offset(Math.max(offset, 0));
-  const [total] = await db.select({ n: sql<number>`count(*)` }).from(users).where(where as any);
+  const [total] = await withMemberPlan(db.select({ n: sql<number>`count(*)` }).from(users).$dynamic(), now).where(where as any);
   const out = [];
   for (const r of rows as any[]) {
     const ws = await ensurePersonalWorkspace(r.userId);
@@ -80,7 +164,7 @@ export async function adminUsers(q = "", limit = 100, offset = 0) {
       created_at: r.createdAt.toISOString(),
       last_login_at: r.lastLoginAt ? r.lastLoginAt.toISOString() : null,
       disabled: Boolean(r.disabled),
-      is_admin: isPlatformAdminEmail(r.email),
+      is_admin: isPlatformAdmin(r),
       workspace_id: ws.workspaceId,
       plan_key: plan.planKey,
       plan_name: plan.name,
@@ -120,9 +204,9 @@ export async function adminWorkspaces(limit = 200) {
 
 export async function adminSetUserDisabled(adminId: string, userId: string, disabled: boolean) {
   if (adminId === userId) throw new AccessError(400, "Kendi hesabını devre dışı bırakamazsın");
-  const u = (await db.select({ email: users.email }).from(users).where(eq(users.userId, userId)).limit(1))[0];
+  const u = (await db.select({ email: users.email, isAdmin: users.isAdmin }).from(users).where(eq(users.userId, userId)).limit(1))[0];
   if (!u) throw new AccessError(404, "Üye bulunamadı");
-  if (disabled && isPlatformAdminEmail(u.email)) throw new AccessError(400, "Bir platform yöneticisi devre dışı bırakılamaz");
+  if (disabled && isPlatformAdmin(u)) throw new AccessError(400, "Bir platform yöneticisi devre dışı bırakılamaz");
   await db.update(users).set({ disabled }).where(eq(users.userId, userId));
   await audit(adminId, disabled ? "admin.user_disabled" : "admin.user_enabled", "user", userId, { email: u.email });
   return { ok: true, disabled };

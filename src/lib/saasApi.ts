@@ -34,6 +34,8 @@ export interface Usage {
 export interface Subscription {
   plan_key: string;
   period: string;
+  /** When the current plan began; renewals keep it. */
+  started_at: string | null;
   current_period_end: string | null;
   source: string;
   active: boolean;
@@ -135,6 +137,9 @@ export const formatMoney = (amount: string, currency = "TRY") => {
   return Number.isFinite(n) ? n.toLocaleString("tr-TR", { style: "currency", currency, maximumFractionDigits: 2 }) : amount;
 };
 
+/** Members per page in the admin panel. */
+export const ADMIN_PAGE_SIZE = 50;
+
 export const saasApi = {
   billing: (workspaceId?: string) => api.get<BillingOverview>("/billing", { params: workspaceId ? { workspace_id: workspaceId } : {} }).then((r) => r.data),
   saveProfile: (p: Partial<BillingProfile> & { identity_number?: string }) => api.put<BillingProfile>("/billing/profile", p).then((r) => r.data),
@@ -159,7 +164,8 @@ export const saasApi = {
 
   adminMe: () => api.get<{ is_admin: boolean }>("/admin/me").then((r) => r.data),
   adminStats: () => api.get<any>("/admin/stats").then((r) => r.data),
-  adminUsers: (q = "", offset = 0) => api.get<{ total: number; users: any[] }>("/admin/users", { params: { q, offset, limit: 50 } }).then((r) => r.data),
+  adminUsers: (q = "", offset = 0, plan = "") =>
+    api.get<{ total: number; users: any[] }>("/admin/users", { params: { q, offset, limit: ADMIN_PAGE_SIZE, ...(plan ? { plan } : {}) } }).then((r) => r.data),
   adminSetDisabled: (userId: string, disabled: boolean) => api.patch(`/admin/users/${userId}`, { disabled }).then((r) => r.data),
   adminWorkspaces: () => api.get<any[]>("/admin/workspaces").then((r) => r.data),
   adminSetSubscription: (workspaceId: string, b: { plan_key: string; period_end: string | null; note?: string }) =>

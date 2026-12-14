@@ -396,6 +396,23 @@ const DDL_STEPS: Array<{ id: string; statements: string[] }> = [
     id: "2026_12_11_016_item_group_order",
     statements: [`ALTER TABLE item_groups ADD COLUMN IF NOT EXISTS order_index DOUBLE PRECISION NOT NULL DEFAULT 0`],
   },
+  {
+    // Platform admins live in the database; subscriptions remember when they began
+    id: "2026_12_14_019_admin_panel",
+    statements: [
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS started_at TIMESTAMP`,
+      // Best known start of older subscriptions: first payment for the plan,
+      // else the first manual grant of it, else the last change
+      `UPDATE subscriptions s SET started_at = COALESCE(
+         (SELECT min(p.paid_at) FROM payments p
+           WHERE p.workspace_id = s.workspace_id AND p.plan_key = s.plan_key AND p.status = 'paid'),
+         (SELECT min(a.created_at) FROM audit_logs a
+           WHERE a.action = 'admin.subscription_set' AND a.target_id = s.workspace_id AND a.details->>'plan_key' = s.plan_key),
+         s.updated_at)
+       WHERE s.started_at IS NULL`,
+    ],
+  },
 ];
 
 function lit(value: string): string {

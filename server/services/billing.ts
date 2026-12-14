@@ -100,6 +100,7 @@ export async function effectivePlan(workspaceId: string) {
       ? {
           plan_key: sub.planKey,
           period: sub.period,
+          started_at: sub.startedAt ? sub.startedAt.toISOString() : null,
           current_period_end: sub.currentPeriodEnd ? sub.currentPeriodEnd.toISOString() : null,
           source: sub.source,
           active,
@@ -344,16 +345,24 @@ export async function startCheckout(
   return { payment_id: paymentId, token: res.token, payment_page_url: res.paymentPageUrl || null };
 }
 
+type SubscriptionRow = typeof subscriptions.$inferSelect;
+
+/** True while the workspace is already on this plan, so a renewal continues it. */
+function continuesPlan(cur: SubscriptionRow | undefined, planKey: string, now: Date): boolean {
+  return Boolean(cur && cur.planKey === planKey && (!cur.currentPeriodEnd || cur.currentPeriodEnd > now));
+}
+
 /** Extends (or starts) the workspace subscription by one period. */
 async function extendSubscription(workspaceId: string, planKey: string, period: Period, source: string) {
   const now = new Date();
   const cur = (await db.select().from(subscriptions).where(eq(subscriptions.workspaceId, workspaceId)).limit(1))[0];
   const base = cur && cur.planKey === planKey && cur.currentPeriodEnd && cur.currentPeriodEnd > now ? cur.currentPeriodEnd : now;
   const end = addPeriod(base, period);
+  const startedAt = (continuesPlan(cur, planKey, now) && cur.startedAt) || now;
   if (cur) {
-    await db.update(subscriptions).set({ planKey, period, currentPeriodEnd: end, source, updatedAt: now }).where(eq(subscriptions.workspaceId, workspaceId));
+    await db.update(subscriptions).set({ planKey, period, startedAt, currentPeriodEnd: end, source, updatedAt: now }).where(eq(subscriptions.workspaceId, workspaceId));
   } else {
-    await db.insert(subscriptions).values({ workspaceId, planKey, period, currentPeriodEnd: end, source });
+    await db.insert(subscriptions).values({ workspaceId, planKey, period, startedAt, currentPeriodEnd: end, source });
   }
   await db.update(workspaces).set({ plan: planKey, updatedAt: now }).where(eq(workspaces.workspaceId, workspaceId));
   return end;
@@ -408,8 +417,10 @@ export async function adminSetSubscription(adminId: string, workspaceId: string,
   const plan = await planByKey(planKey);
   if (!plan) throw new AccessError(404, "Paket bulunamadı");
   const now = new Date();
+  if (periodEnd && periodEnd <= now) throw new AccessError(400, "Bitiş tarihi ileri bir tarih olmalı");
   const cur = (await db.select().from(subscriptions).where(eq(subscriptions.workspaceId, workspaceId)).limit(1))[0];
-  const values = { planKey, period: "month", currentPeriodEnd: periodEnd, source: "admin", note: note || null, updatedAt: now };
+  const continues = continuesPlan(cur, planKey, now);
+  const values = { planKey, period: continues ? cur.period : "month", startedAt: (continues && cur.startedAt) || now, currentPeriodEnd: periodEnd, source: "admin", note: note || null, updatedAt: now };
   if (cur) await db.update(subscriptions).set(values).where(eq(subscriptions.workspaceId, workspaceId));
   else await db.insert(subscriptions).values({ workspaceId, ...values });
   await db.update(workspaces).set({ plan: planKey, updatedAt: now }).where(eq(workspaces.workspaceId, workspaceId));
