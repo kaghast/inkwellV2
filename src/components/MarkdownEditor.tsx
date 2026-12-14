@@ -7,6 +7,8 @@ import api from "@/lib/api";
 import type { Tag, Person, Note } from "@/types";
 import {
   applySidebarItemToBlock,
+  liftBlockTokens,
+  keepLocationIds,
   blokToPlainText,
   convertLegacyModeContentToBlokDoc,
   createEmptyBlokDoc,
@@ -337,7 +339,7 @@ const MOBILE_GROUP_LABELS: Record<MobileBlockCatalogItem["group"], string> = {
 function toBlokDoc(raw: string, contentMode?: string | null): BlokDocument {
   if (!raw || !raw.trim()) return createEmptyBlokDoc();
   const parsed = parseBlokContent(raw);
-  if (parsed) return parsed;
+  if (parsed) return liftBlockTokens(parsed);
   return convertLegacyModeContentToBlokDoc(raw, contentMode);
 }
 
@@ -478,7 +480,7 @@ export default function MarkdownEditor({
       const serialized = serializeBlokContent({
         time: saved.time || Date.now(),
         version: saved.version || "2.1.0",
-        blocks: saved.blocks || [],
+        blocks: keepLocationIds(saved.blocks || [], lastEmittedRef.current),
       });
       lastEmittedRef.current = serialized;
       onChangeRef.current(serialized);
@@ -910,7 +912,7 @@ export default function MarkdownEditor({
         ? serializeBlokContent({
             time: saved.time || Date.now(),
             version: saved.version || "2.1.0",
-            blocks: saved.blocks || [],
+            blocks: keepLocationIds(saved.blocks || [], lastEmittedRef.current),
           })
         : value || "";
 
@@ -969,7 +971,7 @@ export default function MarkdownEditor({
       if (onSidebarItemDropped) {
         onSidebarItemDropped(item, result.blockId);
       } else if (result.addedText) {
-        toast.success(`"${result.addedText}" bloğa eklendi`);
+        toast.success(`"${result.addedText}" nota eklendi`);
       }
     } catch (err) {
       console.warn("Sidebar drop onto Blok editor block failed:", err);
@@ -1013,7 +1015,7 @@ export default function MarkdownEditor({
     if (onSidebarItemDropped) {
       onSidebarItemDropped(enrichedItem, result.blockId);
     } else if (result.addedText) {
-      toast.success(`"${result.addedText}" bloğa eklendi`);
+      toast.success(`"${result.addedText}" nota eklendi`);
     }
   };
 

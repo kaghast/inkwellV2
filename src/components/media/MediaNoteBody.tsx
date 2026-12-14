@@ -212,7 +212,10 @@ function PicturesBody({ note, media, view, detailPath, location, actions, extras
 }
 
 /** Body of a bookmark or picture note in a list. */
-export default function MediaNoteBody(props: Props) {
+export default function MediaNoteBody({ media: full, ...rest }: Props) {
+  // A place written on the last line already stands next to the date
+  const media = rest.location ? { ...full, text: full.text.replace(`📍 ${rest.location.name}`, "").trim() } : full;
+  const props = { ...rest, media };
   if (props.note.note_type_id === BOOKMARK_TYPE_ID) return <BookmarkBody {...props} link={props.media.links[0]} text={props.media.text} />;
   return <PicturesBody {...props} />;
 }

@@ -560,7 +560,7 @@ export default function NoteDetail() {
         setLocationId(updatedNote.location_id);
         setLoc(locations.find((l) => l.location_id === updatedNote.location_id) || null);
       }
-      toast.success(`"${result.addedText}" bloğa eklendi`);
+      toast.success(`"${result.addedText}" nota eklendi`);
     } catch (err: any) {
       console.error("Drop on note detail block failed:", err);
       toast.error(formatApiError(err) || "Bloğa eklenirken bir hata oluştu");
@@ -591,7 +591,7 @@ export default function NoteDetail() {
         ({ location_id: item.id, name: item.label } as LocationItem);
       setLoc(foundLoc);
     }
-    toast.success(`"${item.text || item.label}" bloğa eklendi`);
+    toast.success(`"${item.text || item.label}" nota eklendi`);
   }
 
   if (!note) {

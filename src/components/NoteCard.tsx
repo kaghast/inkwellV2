@@ -55,7 +55,7 @@ import {
 import TagValueDialog from "@/components/TagValueDialog";
 import { formatTagWithValue } from "@/lib/tagValues";
 import MediaNoteBody, { type MediaView } from "@/components/media/MediaNoteBody";
-import { mediaDropBlockId, noteMedia } from "@/lib/mediaNotes";
+import { noteMedia } from "@/lib/mediaNotes";
 import { BOOKMARK_TYPE_ID, isMediaType } from "@/lib/objectTypes";
 import { Button } from "@/components/ui/button";
 import {
@@ -307,13 +307,13 @@ export default function NoteCard({
         note_type_id: note.note_type_id,
         custom_fields: cleanFields,
         pinned: note.pinned,
-        change_summary: result.addedText ? `Bloğa eklendi: ${result.addedText}` : "Blok güncellendi",
+        change_summary: result.addedText ? `Nota eklendi: ${result.addedText}` : "Blok güncellendi",
       });
 
       applyServerContent(data.content);
       if (updatedLocationId) setLocationId(updatedLocationId);
       if (result.addedText) {
-        toast.success(`"${result.addedText}" bloğa eklendi`);
+        toast.success(`"${result.addedText}" nota eklendi`);
       }
       onChanged();
     } catch (err: any) {
@@ -541,7 +541,7 @@ export default function NoteCard({
               e.preventDefault();
               setDropHint(null);
               const item = takeDroppedSidebarItem(e);
-              if (item) handleDropOnBlock(mediaDropBlockId(extractCommentsFromContent(note.content || "").mainContent, item.type), item);
+              if (item) handleDropOnBlock(null, item);
             },
           }
         : {})}
@@ -847,7 +847,7 @@ export default function NoteCard({
                   if (item.type === "location" && item.id && !locationId) {
                     setLocationId(item.id);
                   }
-                  if (item.text) toast.success(`"${item.text}" bloğa eklendi`);
+                  if (item.text) toast.success(`"${item.text}" nota eklendi`);
                 }}
                 minHeight={180}
                 autoFocus

@@ -70,17 +70,6 @@ export function noteMedia(content: string | null | undefined): NoteMedia {
   return out;
 }
 
-/**
- * Block of a media note that takes an item dropped on its card. Tags, people
- * and places are attached to the first picture or link; emojis and phrases are
- * text, so they get a paragraph of their own (null).
- */
-export function mediaDropBlockId(content: string | null | undefined, itemType: string): string | null {
-  if (itemType === "sticker" || itemType === "phrase") return null;
-  const doc = parseBlokContent(content || "");
-  return doc?.blocks.find((b) => b.type === "image" || b.type === "bookmark" || b.type === "embed")?.id || null;
-}
-
 /** The media type a note's content calls for, or null when it is an ordinary note. */
 export function mediaTypeOf(content: string | null | undefined): string | null {
   const m = noteMedia(content);

@@ -10,6 +10,7 @@ import {
   blokToPlainText,
   parseBlokContent,
   serializeBlokContent,
+  richTextToPlain,
 } from "../../src/lib/blokContent";
 import {
   formatTagWithValue,
@@ -297,6 +298,20 @@ function replaceHabitTagInContent(content: string, tagName: string, replacement:
               : d.text.replace(tokenRe, "").replace(/\s{2,}/g, " ").trim();
           return { ...block, data: { ...d, text: updated } };
         }
+        if (Array.isArray(d.text)) {
+          let hit = false;
+          const text = d.text.map((seg: any) => {
+            if (typeof seg?.text !== "string") return seg;
+            const next = replacement !== null ? seg.text.replace(tokenRe, replacement) : seg.text.replace(tokenRe, "").replace(/\s{2,}/g, " ");
+            if (next === seg.text) return seg;
+            hit = true;
+            return { ...seg, text: next };
+          });
+          if (hit) {
+            changed = true;
+            return { ...block, data: { ...d, text } };
+          }
+        }
         if (Array.isArray(d.inkwellTokens)) {
           const filtered = d.inkwellTokens.filter((tok: any) => {
             if (tok?.type !== "tag") return true;
@@ -318,9 +333,9 @@ function replaceHabitTagInContent(content: string, tagName: string, replacement:
       })
       .filter((block) => {
         // Drop completely empty paragraph blocks left behind when removing a standalone habit tag
-        if (block.type === "paragraph" && typeof (block.data as any)?.text === "string") {
+        if (block.type === "paragraph" && ["string", "object"].includes(typeof (block.data as any)?.text)) {
           const hasTokens = Array.isArray((block.data as any)?.inkwellTokens) && (block.data as any).inkwellTokens.length > 0;
-          return (block.data as any).text.trim().length > 0 || hasTokens;
+          return richTextToPlain((block.data as any).text).trim().length > 0 || hasTokens;
         }
         return true;
       });

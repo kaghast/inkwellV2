@@ -1498,9 +1498,83 @@ function appendTokenToRichText(existing: unknown, tokenText: string): RichTextSe
   return segments;
 }
 
+/** Only dropped items on this line: #tags, @people, 📍 places and emojis. */
+function isItemLine(text: string): boolean {
+  return !text
+    .replace(/📍\s*[^#@📍]+/gu, " ")
+    .replace(/(^|\s)[#@][\p{L}\p{N}_/-]+(?:\([^()\n]*\))?/gu, " ")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, " ")
+    .trim();
+}
+
+/** The token as a word of its own: "#gez" is not in "#gezi". */
+function hasToken(text: string, token: string): boolean {
+  const escaped = token.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|\\s)${escaped}(?![\\p{L}\\p{N}_/-])`, "u").test(text.toLowerCase());
+}
+
+const isDedupedItem = (type: SidebarDropItemType, value?: string | null) =>
+  type === "person" || type === "location" || (type === "tag" && !value);
+
+function withLocationId(data: Record<string, any>, id: string | undefined): Record<string, any> {
+  if (!id) return data;
+  const prev: string[] = Array.isArray(data.inkwellLocationIds) ? data.inkwellLocationIds.filter((x: unknown) => typeof x === "string") : [];
+  return prev.includes(id) ? data : { ...data, inkwellLocationIds: [...prev, id] };
+}
+
 /**
- * Attach a sidebar item (#tag, @person, 📍 location, emoji/sticker, or phrase)
- * directly onto a specific block inside a note (or create a new block if targetBlockId is null).
+ * Write an item on the note's last line. Items share one line; a phrase, or an
+ * item after ordinary text, starts a new one. Empty lines at the end are used up.
+ */
+function appendItemLine(
+  blocks: OutputBlockData[],
+  item: { type: SidebarDropItemType; text: string; id?: string; value?: string | null },
+  newBlockId = blokBlockId("p")
+): { blocks: OutputBlockData[]; blockId: string; alreadyPresent: boolean } {
+  const locId = item.type === "location" && item.id ? String(item.id) : undefined;
+  const last = blocks[blocks.length - 1];
+  const lastText = last && last.type === "paragraph" && !last.parent ? richTextToPlain((last.data as any)?.text).trim() : null;
+  if (last?.id && lastText !== null && (lastText === "" || (item.type !== "phrase" && isItemLine(lastText)))) {
+    const alreadyPresent = isDedupedItem(item.type, item.value) && hasToken(lastText, item.text);
+    const data: Record<string, any> = { ...(last.data as any) };
+    if (!alreadyPresent) data.text = appendTokenToRichText(data.text, item.text);
+    return { blocks: [...blocks.slice(0, -1), { ...last, data: withLocationId(data, locId) }], blockId: last.id, alreadyPresent };
+  }
+  const id = newBlockId;
+  return {
+    blocks: [...blocks, { id, type: "paragraph", data: withLocationId({ text: [{ text: item.text }] }, locId) }],
+    blockId: id,
+    alreadyPresent: false,
+  };
+}
+
+/**
+ * Items once dropped on a picture, drawing or other block without text were
+ * kept in a hidden field (`inkwellTokens`) the editor cannot show. Moves them
+ * to the note's last line. The line gets the same id each time, so a place on
+ * it is recognised after an edit (keepLocationIds).
+ */
+export function liftBlockTokens(doc: BlokDocument): BlokDocument {
+  const tokens: BlockMetaToken[] = [];
+  let blocks = doc.blocks.map((b) => {
+    const d: any = b.data || {};
+    if (!Array.isArray(d.inkwellTokens)) return b;
+    const { inkwellTokens, ...data } = d;
+    tokens.push(...inkwellTokens.filter((t: any) => t && typeof t.text === "string" && t.text.trim()));
+    return { ...b, data };
+  });
+  if (!tokens.length) return doc;
+  const source = doc.blocks.find((b) => Array.isArray((b.data as any)?.inkwellTokens));
+  tokens.forEach((t, i) => {
+    blocks = appendItemLine(blocks, { ...t, text: t.text.trim() }, source?.id ? `items_${source.id}_${i}` : undefined).blocks;
+  });
+  return { ...doc, blocks };
+}
+
+/**
+ * Add a sidebar item (#tag, @person, 📍 location, emoji/sticker, or phrase) to a
+ * note: into the text of the target block when it has text, else (picture,
+ * drawing, table…, or no target) on the note's last line.
  */
 export function applySidebarItemToBlock(
   raw: string,
@@ -1515,128 +1589,58 @@ export function applySidebarItemToBlock(
   alreadyPresent?: boolean;
 } {
   const tokenText = formatSidebarDropText(item);
-  const doc =
+  const parsed =
     parseBlokContent(raw) ||
     convertLegacyModeContentToBlokDoc(raw, contentMode);
-
   // Guarantee stable block IDs
-  const normalizedBlocks: OutputBlockData[] = doc.blocks.map((b) =>
-    b.id ? b : { ...b, id: blokBlockId() }
-  );
+  const doc = liftBlockTokens({ ...parsed, blocks: parsed.blocks.map((b) => (b.id ? b : { ...b, id: blokBlockId() })) });
 
   if (!tokenText) {
-    return {
-      content: serializeBlokContent({ ...doc, blocks: normalizedBlocks }),
-      blockId: targetBlockId || "",
-      addedText: "",
-    };
+    return { content: serializeBlokContent(doc), blockId: targetBlockId || "", addedText: "" };
   }
 
   const locId = item.type === "location" && item.id ? String(item.id) : undefined;
-  const targetIdx = targetBlockId
-    ? normalizedBlocks.findIndex((b) => b.id === targetBlockId)
-    : -1;
+  const target = targetBlockId ? doc.blocks.find((b) => b.id === targetBlockId) : undefined;
+  let result: { blocks: OutputBlockData[]; blockId: string; alreadyPresent: boolean };
 
-  if (targetIdx === -1) {
-    // No specific block targeted (empty note or explicit "new block" drop zone): create a new paragraph block
-    const newId = blokBlockId("p");
-    const newBlock: OutputBlockData = {
-      id: newId,
-      type: "paragraph",
-      data: {
-        text: [{ text: tokenText }],
-        ...(locId ? { inkwellLocationIds: [locId] } : {}),
-      },
-    };
-    const nextDoc: BlokDocument = {
-      ...doc,
-      time: Date.now(),
-      blocks: [...normalizedBlocks, newBlock],
-    };
-    return {
-      content: serializeBlokContent(nextDoc),
-      blockId: newId,
-      addedText: tokenText,
-      locationId: locId,
-    };
-  }
-
-  const target = normalizedBlocks[targetIdx];
-  const d: any = { ...(target.data || {}) };
-  let alreadyPresent = false;
-
-  const mergeLocationId = (dataObj: any) => {
-    if (!locId) return;
-    const prev: string[] = Array.isArray(dataObj.inkwellLocationIds)
-      ? dataObj.inkwellLocationIds.filter((x: unknown): x is string => typeof x === "string")
-      : [];
-    if (!prev.includes(locId)) {
-      dataObj.inkwellLocationIds = [...prev, locId];
+  if (target?.id && (INLINE_TEXT_BLOCK_TYPES.has(target.type) || target.type === "reminder")) {
+    const data: Record<string, any> = { ...(target.data as any) };
+    const plain = richTextToPlain(data.text).trim();
+    const alreadyPresent = isDedupedItem(item.type, item.value) && hasToken(plain, tokenText);
+    if (!alreadyPresent) {
+      data.text = target.type === "reminder" ? `${plain} ${tokenText}`.trim() : appendTokenToRichText(data.text, tokenText);
     }
-  };
-
-  const shouldDedupe =
-    (item.type === "tag" && !item.value) ||
-    item.type === "person" ||
-    item.type === "location";
-
-  if (INLINE_TEXT_BLOCK_TYPES.has(target.type)) {
-    const plain = richTextToPlain(d.text);
-    if (shouldDedupe && plain.toLowerCase().includes(tokenText.toLowerCase())) {
-      alreadyPresent = true;
-    } else {
-      d.text = appendTokenToRichText(d.text, tokenText);
-    }
-    mergeLocationId(d);
-  } else if (target.type === "reminder") {
-    const cur = String(d.text || "").trim();
-    if (shouldDedupe && cur.toLowerCase().includes(tokenText.toLowerCase())) {
-      alreadyPresent = true;
-    } else {
-      d.text = cur ? `${cur} ${tokenText}` : tokenText;
-    }
-    mergeLocationId(d);
+    const next = { ...target, data: withLocationId(data, locId) };
+    result = { blocks: doc.blocks.map((b) => (b === target ? next : b)), blockId: target.id, alreadyPresent };
   } else {
-    // Visual / non-text block (drawing, mindmap, outline, image, file, timeslot, code, table, etc.)
-    const prevTokens: BlockMetaToken[] = Array.isArray(d.inkwellTokens)
-      ? d.inkwellTokens.map((t: BlockMetaToken) => ({ ...t }))
-      : [];
-    const exists =
-      shouldDedupe &&
-      prevTokens.some(
-        (t) =>
-          t.type === item.type &&
-          (t.text.toLowerCase() === tokenText.toLowerCase() || (locId && t.id === locId))
-      );
-    if (exists) {
-      alreadyPresent = true;
-    } else {
-      prevTokens.push({
-        type: item.type,
-        label: item.label,
-        text: tokenText,
-        ...(item.id ? { id: item.id } : {}),
-      });
-      d.inkwellTokens = prevTokens;
-    }
-    mergeLocationId(d);
+    result = appendItemLine(doc.blocks, { type: item.type, text: tokenText, id: item.id, value: item.value });
   }
-
-  const updatedBlocks = normalizedBlocks.map((b, i) =>
-    i === targetIdx ? { ...b, data: d } : b
-  );
 
   return {
-    content: serializeBlokContent({
-      ...doc,
-      time: Date.now(),
-      blocks: updatedBlocks,
-    }),
-    blockId: target.id || "",
+    content: serializeBlokContent({ ...doc, time: Date.now(), blocks: result.blocks }),
+    blockId: result.blockId,
     addedText: tokenText,
     locationId: locId,
-    alreadyPresent,
+    alreadyPresent: result.alreadyPresent,
   };
+}
+
+/**
+ * The editor drops fields it does not know when it saves. Puts the place ids of
+ * the previous version back on blocks that still show a 📍 place.
+ */
+export function keepLocationIds(blocks: OutputBlockData[], previousRaw: string | null | undefined): OutputBlockData[] {
+  const ids = new Map<string, string[]>();
+  const previous = parseBlokContent(previousRaw);
+  for (const b of previous ? liftBlockTokens(previous).blocks : []) {
+    const own = (b.data as any)?.inkwellLocationIds;
+    if (b.id && Array.isArray(own) && own.length) ids.set(b.id, own);
+  }
+  if (!ids.size) return blocks;
+  return blocks.map((b) => {
+    const own = b.id ? ids.get(b.id) : undefined;
+    return own && richTextToPlain((b.data as any)?.text).includes("📍") ? { ...b, data: { ...(b.data as any), inkwellLocationIds: own } } : b;
+  });
 }
 
 /** Extract all location IDs attached to any block inside a note (via inkwellLocationIds or inkwellTokens). */

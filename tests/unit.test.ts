@@ -22,6 +22,8 @@ import {
   appendTextToBlokContent,
   appendPlainTextBlockToBlokContent,
   applySidebarItemToBlock,
+  liftBlockTokens,
+  keepLocationIds,
   extractBlockLocationIds,
   richTextToPlain,
   convertLegacyModeContentToBlokDoc,
@@ -1056,7 +1058,7 @@ describe("Blok JSON editor content & Markdown migration", () => {
     assert.equal(doc1.blocks[0].id, "blk_1");
     assert.match(richTextToPlain(doc1.blocks[0].data.text), /#odak/);
 
-    // Drop location onto visual block stores inkwellTokens on that block and is extractable for filtering
+    // A drop on a visual block is written on the note's last line, where the editor shows it
     const r2 = applySidebarItemToBlock(r1.content, "blk_draw", {
       type: "location",
       label: "Ofis",
@@ -1064,11 +1066,12 @@ describe("Blok JSON editor content & Markdown migration", () => {
       text: "📍 Ofis",
     });
     const doc2 = parseBlokContent(r2.content)!;
-    assert.equal(Array.isArray(doc2.blocks[1].data.inkwellTokens), true);
+    assert.equal(doc2.blocks[1].data.inkwellTokens, undefined);
+    assert.equal(richTextToPlain(doc2.blocks[2].data.text), "📍 Ofis");
     assert.deepEqual(extractBlockLocationIds(r2.content), ["loc_office"]);
     assert.match(blokToPlainText(r2.content), /Ofis/);
 
-    // Drop onto null block appends a new paragraph block
+    // The next item joins that line
     const r3 = applySidebarItemToBlock(r2.content, null, {
       type: "person",
       label: "ayse",
@@ -1076,7 +1079,7 @@ describe("Blok JSON editor content & Markdown migration", () => {
     });
     const doc3 = parseBlokContent(r3.content)!;
     assert.equal(doc3.blocks.length, 3);
-    assert.match(richTextToPlain(doc3.blocks[2].data.text), /@ayse/);
+    assert.equal(richTextToPlain(doc3.blocks[2].data.text), "📍 Ofis @ayse");
 
     // Adding a comment appends a pure plain-text paragraph block (no marks, stays plain text)
     const withComment = appendPlainTextBlockToBlokContent(r3.content, "Yorum: **kalın değil** düz metin");
@@ -1594,14 +1597,13 @@ describe("pictures edited in the block editor", () => {
 
 // ------------------------------------------ dropping on media cards, archived items
 import type { SidebarDropItem } from "../src/lib/blokContent";
-import { mediaDropBlockId } from "../src/lib/mediaNotes";
 import { suggestionOrder } from "../src/lib/suggestionOrder";
 
 describe("side bar items on picture notes", () => {
   const doc = (...blocks: any[]) => JSON.stringify({ time: 1, version: "2.1.0", blocks });
   const pic = (id: string) => ({ id, type: "image", data: { url: `/api/files/${id}` } });
-  const drop = (content: string, item: SidebarDropItem) => applySidebarItemToBlock(content, mediaDropBlockId(content, item.type), item).content;
-  test("a tag goes to the first picture: type, caption and pictures stay", () => {
+  const drop = (content: string, item: SidebarDropItem) => applySidebarItemToBlock(content, null, item).content;
+  test("a tag goes to the last line: type, caption and pictures stay", () => {
     for (const before of [doc(pic("a")), doc(pic("a"), pic("b"))]) {
       const after = drop(before, { type: "tag", label: "tatil", text: "#tatil", id: "t1" });
       assert.match(blokToPlainText(after), /#tatil/);
@@ -1611,6 +1613,32 @@ describe("side bar items on picture notes", () => {
       const again = drop(after, { type: "tag", label: "tatil", text: "#tatil", id: "t1" });
       assert.equal(blokToPlainText(again).match(/#tatil/g)?.length, 1, "not added twice");
     }
+  });
+  test("last line: items share it, text starts a new one, similar names are different", () => {
+    const tag = (n: string): SidebarDropItem => ({ type: "tag", label: n, text: `#${n}` });
+    const lines = (c: string) => parseBlokContent(c)!.blocks.filter((b) => b.type === "paragraph").map((b) => richTextToPlain(b.data.text));
+    let c = doc(pic("a"), { id: "p", type: "paragraph", data: { text: "Açıklama" } });
+    for (const n of ["gezi", "gez", "gezi"]) c = drop(c, tag(n));
+    assert.deepEqual(lines(c), ["Açıklama", "#gezi #gez"]);
+    c = drop(drop(c, { type: "phrase", label: "k", text: "Kısa cümle" }), tag("son"));
+    assert.deepEqual(lines(c), ["Açıklama", "#gezi #gez", "Kısa cümle", "#son"]);
+  });
+  test("items kept on a picture by earlier versions move to the last line", () => {
+    const old = { ...pic("a"), data: { ...pic("a").data, inkwellTokens: [{ type: "tag", label: "tatil", text: "#tatil" }, { type: "location", label: "Ofis", text: "📍 Ofis", id: "l1" }] } };
+    const lifted = liftBlockTokens(parseBlokContent(doc(old))!);
+    assert.deepEqual(lifted.blocks.map((b) => b.type), ["image", "paragraph"]);
+    assert.equal(richTextToPlain(lifted.blocks[1].data.text), "#tatil 📍 Ofis");
+    assert.equal(lifted.blocks[0].data.inkwellTokens, undefined);
+    assert.deepEqual(extractBlockLocationIds(JSON.stringify(lifted)), ["l1"]);
+    const line = { ...lifted.blocks[1], data: { text: "#tatil 📍 Ofis ek" } };
+    assert.deepEqual(extractBlockLocationIds(JSON.stringify({ blocks: keepLocationIds([line], doc(old)) })), ["l1"], "after the first edit too");
+  });
+  test("an edit keeps the ids of places still on the line", () => {
+    const before = drop(doc(pic("a")), { type: "location", label: "Ofis", text: "📍 Ofis", id: "l1" });
+    const id = parseBlokContent(before)!.blocks[1].id;
+    const saved = (text: string) => JSON.stringify({ blocks: keepLocationIds([pic("a"), { id, type: "paragraph", data: { text } }], before) });
+    assert.deepEqual(extractBlockLocationIds(saved("📍 Ofis ek")), ["l1"]);
+    assert.deepEqual(extractBlockLocationIds(saved("konum silindi")), []);
   });
   test("a phrase becomes the note's text", () => {
     assert.equal(noteMedia(drop(doc(pic("a")), { type: "phrase", label: "k", text: "Kısa cümle" })).text, "Kısa cümle");

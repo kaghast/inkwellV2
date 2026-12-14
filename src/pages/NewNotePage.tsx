@@ -219,7 +219,7 @@ export default function NewNotePage() {
         ({ location_id: item.id, name: item.label } as LocationItem);
       setLoc(foundLoc);
     }
-    toast.success(`"${item.text || item.label}" bloğa eklendi`);
+    toast.success(`"${item.text || item.label}" nota eklendi`);
   };
 
   return (
