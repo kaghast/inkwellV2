@@ -148,6 +148,23 @@ describe("Habits and monthly review API", { skip: !BASE }, () => {
     assert.equal((await a("GET", "/journal/habits?month=2031-07&all=1")).body.habits.length, 0);
   });
 
+  test("month view and review include the other notes of each day", async () => {
+    const n = (await a("POST", "/notes", { title: "Proje toplantısı", content: "Karar: bütçe onaylandı", date: "2031-09-04T14:30:00", period: "day", custom_fields: { gcal_event_id: "evt-test-1" } })).body;
+    await a("POST", "/notes", { title: "Haftalık", content: "x", date: "2031-09-01T00:00:00", period: "week" });
+    const v = (await a("GET", "/journal/month?month=2031-09")).body;
+    const day = v.days.find((d: any) => d.date === "2031-09-04");
+    assert.deepEqual(day.notes.map((x: any) => [x.title, x.time]), [["Proje toplantısı", "14:30"]]);
+    assert.ok(!v.days.some((d: any) => d.notes.some((x: any) => x.title === "Haftalık")), "week notes are not on a day");
+    assert.equal((await b("GET", "/journal/month?month=2031-09")).body.days.find((d: any) => d.date === "2031-09-04").notes.length, 0, "other users see nothing");
+    const f = (await a("POST", "/journal/review", { month: "2031-09", today: "2031-09-30" })).body.facts;
+    assert.equal(f.days_logged, 1);
+    assert.equal(f.notes, 1);
+
+    const conv = await a("GET", "/integrations/google-calendar/converted?ids=evt-test-1,evt-none");
+    assert.deepEqual(conv.body, { "evt-test-1": { note_id: n.note_id, slug: n.slug } });
+    assert.deepEqual((await b("GET", "/integrations/google-calendar/converted?ids=evt-test-1")).body, {}, "only the user's own notes");
+  });
+
   test("monthly review: counts from the month, cited narrative only with a model, locked notes left out", async () => {
     await a("POST", "/today/log", { date: "2031-08-02", text: ". vergi beyannamesi" });
     await a("POST", "/today/log", { date: "2031-08-02", text: "o Kardeşimin düğünü" });

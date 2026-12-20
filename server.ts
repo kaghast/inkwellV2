@@ -1701,6 +1701,33 @@ api.get("/integrations/google-calendar/events", authMiddleware, async (req: Auth
   }
 });
 
+/** Notes made from calendar events: { [event id]: { note_id, slug } }, for the events asked about. */
+api.get("/integrations/google-calendar/converted", authMiddleware, async (req: AuthRequest, res: Response) => {
+  const ids = String(req.query.ids || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 200);
+  if (!ids.length) return res.json({});
+  try {
+    const rows = await db
+      .select({ noteId: notes.noteId, slug: notes.slug, eventId: sql<string>`${notes.customFields}->>'gcal_event_id'` })
+      .from(notes)
+      .where(
+        and(
+          eq(notes.userId, req.user!.userId),
+          eq(notes.archived, false),
+          sql`${notes.customFields}->>'gcal_event_id' in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`
+        )
+      );
+    const out: Record<string, { note_id: string; slug: string | null }> = {};
+    for (const r of rows) if (r.eventId && !out[r.eventId]) out[r.eventId] = { note_id: r.noteId, slug: r.slug };
+    res.json(out);
+  } catch {
+    res.status(500).json({ detail: "Dönüştürülen etkinlikler okunamadı" });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Import data (Settings > Veri Dışa / İçe Aktar): Raindrop.io backups from Google Drive
 // ---------------------------------------------------------------------------

@@ -90,18 +90,12 @@ export function convertEventToNoteDraft(
     }
   }
 
-  md += `\n---\n\n`;
-
-  // Event Description / Agenda
+  // Event Description / Agenda (no placeholder task: it would show up among the open tasks)
   if (event.description && event.description.trim()) {
+    md += `\n---\n\n`;
     md += `### 📝 Etkinlik Açıklaması & Gündem\n`;
     md += `${event.description.trim()}\n\n`;
   }
-
-  // Pre-filled Meeting Notes & Tasks Section
-  md += `### 📌 Toplantı & Görev Notları\n`;
-  md += `- [ ] Toplantı çıktılarını ve aksiyonları belirle\n`;
-  md += `- \n\n`;
 
   return {
     title,

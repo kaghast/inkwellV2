@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Timer } from "lucide-react";
+import { CalendarDays, Check, FilePlus2, Loader2, Timer } from "lucide-react";
 import api, { formatApiError } from "@/lib/api";
 import { TIMELOG_TYPE_ID } from "@/lib/objectTypes";
 import { formatMinutes } from "@/lib/timelogReport";
+import type { CalendarEvent } from "@/lib/calendar";
+import {
+  convertEventToNote, fetchConvertedEvents, fetchGcalEventsForDate, GcalReconnectRequired, useGcalStatus, type ConvertedEvents,
+} from "@/lib/googleCalendar";
 import { DAY_MINUTES, agendaItems, clamp, hhmmOf, isoAt, localNoteDate, minutesInDay, snap, type AgendaItem, type AgendaSource } from "@/lib/agenda";
 
 const HOUR_PX = 48;
 const PX_PER_MIN = HOUR_PX / 60;
 const STEP = 15;
 const MIN_LEN = 15;
+/** Calendar events share the agenda's lanes with timelogs under this id prefix. */
+const GCAL = "gcal:";
 
 type Drag =
   | { kind: "create"; anchor: number; top: number; bottom: number; moved: boolean }
@@ -28,7 +34,9 @@ interface Props {
 /**
  * The day split into hourly slots, holding the day's Timelog notes (start =
  * created_at, end = updated_at). Drag on an empty slot to add one, drag a block
- * to move it, drag its bottom edge to change its end.
+ * to move it, drag its bottom edge to change its end. With Google Calendar
+ * connected, the day's events sit beside them (all-day ones above the hours)
+ * and each is made into a note with one click.
  */
 export default function DayAgenda({ date, today, spaceId, reloadKey, onChanged }: Props) {
   const navigate = useNavigate();
@@ -49,6 +57,53 @@ export default function DayAgenda({ date, today, spaceId, reloadKey, onChanged }
       .catch(() => setEntries([]));
   }, [date]);
   useEffect(() => load(), [load, reloadKey, spaceId]);
+
+  // Google Calendar events of the day and the notes already made of them
+  const { status: gcal } = useGcalStatus();
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [converted, setConverted] = useState<ConvertedEvents>({});
+  const [gcalWarning, setGcalWarning] = useState<string | null>(null);
+  const [converting, setConverting] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setEvents([]);
+    setConverted({});
+    if (!gcal?.connected) return;
+    fetchGcalEventsForDate(date)
+      .then(async (list) => {
+        const live = list.filter((e) => e.status !== "cancelled");
+        if (cancelled) return;
+        setEvents(live);
+        setGcalWarning(null);
+        const done = await fetchConvertedEvents(live.map((e) => e.id)).catch(() => ({}));
+        if (!cancelled) setConverted(done);
+      })
+      .catch((err) => {
+        if (!cancelled) setGcalWarning(err instanceof GcalReconnectRequired ? err.message : "Google Takvim etkinlikleri alınamadı");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [date, gcal?.connected, reloadKey]);
+
+  async function convert(ev: CalendarEvent) {
+    const existing = converted[ev.id];
+    if (existing) return navigate(`/note/${existing.slug || existing.note_id}`);
+    if (converting) return;
+    setConverting(ev.id);
+    try {
+      const note = await convertEventToNote(ev, date, spaceId);
+      setConverted((m) => ({ ...m, [ev.id]: { note_id: note.note_id, slug: note.slug } }));
+      toast.success(`"${note.title}" nota dönüştürüldü`, {
+        action: { label: "Aç", onClick: () => navigate(`/note/${note.slug || note.note_id}`) },
+      });
+      onChanged?.();
+    } catch (e) {
+      toast.error(formatApiError(e) || "Nota dönüştürülemedi");
+    } finally {
+      setConverting(null);
+    }
+  }
 
   // Open at the morning (or around now on today)
   useLayoutEffect(() => {
@@ -183,8 +238,46 @@ export default function DayAgenda({ date, today, spaceId, reloadKey, onChanged }
     }
   }
 
-  const items = entries ? agendaItems(entries, date) : [];
-  const total = items.reduce((sum, it) => sum + (it.bottom - it.top), 0);
+  const timedEvents = events.filter((e) => e.start.dateTime && e.end.dateTime);
+  const allDayEvents = events.filter((e) => !e.start.dateTime);
+  const eventById = new Map(events.map((e) => [e.id, e]));
+  const items = agendaItems(
+    [...(entries || []), ...timedEvents.map((e) => ({ note_id: GCAL + e.id, title: e.summary, start: e.start.dateTime!, end: e.end.dateTime! }))],
+    date
+  );
+  const logs = items.filter((it) => !it.note_id.startsWith(GCAL));
+  const total = logs.reduce((sum, it) => sum + (it.bottom - it.top), 0);
+
+  /** The convert button of an event, or a link to the note already made of it. */
+  const convertButton = (ev: CalendarEvent, small = false, iconOnly = false) => {
+    const done = converted[ev.id];
+    const busy = converting === ev.id;
+    const size = small ? "h-3 w-3" : "h-3.5 w-3.5";
+    return done ? (
+      <Link
+        to={`/note/${done.slug || done.note_id}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[10px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+        title="Bu etkinliğin notunu aç"
+        data-testid={`agenda-event-note-${ev.id}`}
+      >
+        <Check className={size} /> {!iconOnly && "Not"}
+      </Link>
+    ) : (
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => convert(ev)}
+        disabled={busy}
+        className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[10px] font-medium text-sky-700 hover:bg-sky-500/20 disabled:opacity-60 dark:text-sky-300"
+        title="Nota dönüştür"
+        aria-label={`"${ev.summary}" etkinliğini nota dönüştür`}
+        data-testid={`agenda-event-convert-${ev.id}`}
+      >
+        {busy ? <Loader2 className={`${size} animate-spin`} /> : <FilePlus2 className={size} />} {!iconOnly && "Not yap"}
+      </button>
+    );
+  };
 
   return (
     <section className="flex min-h-0 flex-col rounded-lg border border-border bg-card" data-testid="day-agenda">
@@ -192,9 +285,31 @@ export default function DayAgenda({ date, today, spaceId, reloadKey, onChanged }
         <Timer className="h-3.5 w-3.5 text-emerald-500" />
         <h2 className="text-sm font-semibold">Ajanda</h2>
         <span className="ml-auto text-[11px] tabular-nums text-muted-foreground" data-testid="agenda-total">
-          {items.length > 0 ? `${items.length} kayıt · ${formatMinutes(total)}` : "Sürükleyerek timelog ekle"}
+          {[logs.length > 0 ? `${logs.length} kayıt · ${formatMinutes(total)}` : "", events.length > 0 ? `${events.length} etkinlik` : ""].filter(Boolean).join(" · ") ||
+            "Sürükleyerek timelog ekle"}
         </span>
       </header>
+      {gcalWarning && (
+        <div className="border-b border-border/70 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300" data-testid="agenda-gcal-warning">
+          {gcalWarning} · <Link to="/settings?tab=integrations" className="text-primary hover:underline">Ayarlar</Link>
+        </div>
+      )}
+      {allDayEvents.length > 0 && (
+        <ul className="space-y-1 border-b border-border/70 px-3 py-2" data-testid="agenda-allday">
+          {allDayEvents.map((ev) => (
+            <li
+              key={ev.id}
+              className="flex items-center gap-1.5 rounded-md border border-sky-600/40 bg-sky-500/15 px-1.5 py-0.5 text-[11px]"
+              data-testid={`agenda-event-${ev.id}`}
+            >
+              <CalendarDays className="h-3 w-3 shrink-0 text-sky-600" />
+              <span className="min-w-0 flex-1 truncate font-medium" title={ev.summary}>{ev.summary}</span>
+              <span className="shrink-0 text-muted-foreground">Tüm gün</span>
+              {convertButton(ev)}
+            </li>
+          ))}
+        </ul>
+      )}
       <div ref={scrollRef} className="relative h-[calc(100vh-22rem)] min-h-[360px] overflow-y-auto" data-testid="agenda-scroll">
         <div className="relative flex select-none" style={{ height: DAY_MINUTES * PX_PER_MIN }}>
           <div className="w-11 shrink-0">
@@ -222,6 +337,33 @@ export default function DayAgenda({ date, today, spaceId, reloadKey, onChanged }
             )}
 
             {items.map((it) => {
+              const ev = it.note_id.startsWith(GCAL) ? eventById.get(it.note_id.slice(GCAL.length)) : undefined;
+              if (ev) {
+                const height = Math.max(MIN_LEN, it.bottom - it.top) * PX_PER_MIN;
+                const width = 100 / it.lanes;
+                return (
+                  <div
+                    key={it.note_id}
+                    className="absolute z-10 overflow-hidden rounded-md border border-sky-600/40 bg-sky-500/15 px-1.5 text-left text-[11px] leading-tight text-foreground shadow-sm"
+                    style={{ top: it.top * PX_PER_MIN, height, left: `calc(${it.lane * width}% + 2px)`, width: `calc(${width}% - 4px)` }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    title={`${ev.summary} · ${hhmmOf(it.top)}–${hhmmOf(it.bottom)}${ev.location ? ` · ${ev.location}` : ""}`}
+                    data-testid={`agenda-event-${ev.id}`}
+                  >
+                    <div className="flex items-center gap-1 pt-0.5">
+                      <CalendarDays className="h-3 w-3 shrink-0 text-sky-600" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{ev.summary}</span>
+                      {convertButton(ev, height < 28, it.lanes > 1)}
+                    </div>
+                    {height >= 28 && (
+                      <div className="truncate tabular-nums text-muted-foreground">
+                        {hhmmOf(it.top)}–{hhmmOf(it.bottom)}
+                        {ev.location ? ` · ${ev.location}` : ""}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
               const live = drag && drag.kind !== "create" && drag.item.note_id === it.note_id ? drag : null;
               const top = live ? live.top : it.top;
               const bottom = live ? live.bottom : it.bottom;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import api from "@/lib/api";
-import type { CalendarEvent } from "@/lib/calendar";
+import { convertEventToNoteDraft, type CalendarEvent } from "@/lib/calendar";
 
 export interface GcalStatus {
   configured: boolean;
@@ -97,6 +97,39 @@ export async function connectGoogleCalendar(): Promise<GcalStatus> {
 export async function disconnectGoogleCalendar(): Promise<void> {
   await api.delete("/integrations/google-calendar");
   await loadGcalStatus(true).catch(() => undefined);
+}
+
+export type ConvertedEvents = Record<string, { note_id: string; slug: string | null }>;
+
+/** Which of these events were already made into notes. */
+export async function fetchConvertedEvents(ids: string[]): Promise<ConvertedEvents> {
+  if (!ids.length) return {};
+  const { data } = await api.get<ConvertedEvents>("/integrations/google-calendar/converted", { params: { ids: ids.join(",") } });
+  return data || {};
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * Makes a note of a calendar event, dated at its start (an all-day event at the
+ * day). The note keeps the event id, so the event is made into a note only once.
+ */
+export async function convertEventToNote(event: CalendarEvent, isoDate: string, spaceId?: string | null): Promise<{ note_id: string; slug: string | null; title: string }> {
+  const draft = convertEventToNoteDraft(event, isoDate);
+  let date = `${isoDate}T00:00:00`;
+  if (event.start.dateTime) {
+    const d = new Date(event.start.dateTime);
+    date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:00`;
+  }
+  const { data } = await api.post<{ note_id: string; slug: string | null }>("/notes", {
+    title: draft.title,
+    content: draft.content,
+    date,
+    period: "day",
+    custom_fields: { gcal_event_id: event.id, ...(event.htmlLink ? { gcal_link: event.htmlLink } : {}) },
+    ...(spaceId ? { space_id: spaceId } : {}),
+  });
+  return { note_id: data.note_id, slug: data.slug, title: draft.title };
 }
 
 export class GcalReconnectRequired extends Error {}

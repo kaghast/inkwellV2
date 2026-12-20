@@ -18,7 +18,7 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { fetchGcalEventsForDate, GcalReconnectRequired, useGcalStatus } from "@/lib/googleCalendar";
+import { convertEventToNote, fetchGcalEventsForDate, GcalReconnectRequired, useGcalStatus } from "@/lib/googleCalendar";
 import {
   convertEventToNoteDraft,
   formatEventTimeRange,
@@ -180,14 +180,8 @@ export default function CalendarPanel({
   const handleConvertEventToNote = async (event: CalendarEvent) => {
     setConvertingEventId(event.id);
     try {
-      const draft = convertEventToNoteDraft(event, activeDate);
-
-      // Save note to database
-      const { data: newNote } = await api.post<Note>("/notes", {
-        title: draft.title,
-        content: draft.content,
-        date: draft.date,
-      });
+      const draft = await convertEventToNote(event, activeDate);
+      const newNote = draft;
 
       toast.success(`"${draft.title}" nota dönüştürüldü`);
       onNoteCreated?.();

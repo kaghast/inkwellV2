@@ -80,8 +80,9 @@ export default function MonthReview({ month, onSaved }: { month: string; onSaved
 
   return (
     <div className="space-y-3" data-testid="review-result">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {stat("Kayıtlı gün", f.days_logged)}
+        {stat("Yazılan not", f.notes ?? 0)}
         {stat("Yapılan görev", `${f.tasks.done} / ${f.tasks.done + f.tasks.open}`)}
         {stat("Taşınan · planlanan", `${f.tasks.migrated} · ${f.tasks.scheduled}`)}
         {stat("Etkinlik", f.events)}

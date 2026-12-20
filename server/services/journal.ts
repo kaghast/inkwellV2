@@ -3,7 +3,7 @@
 // read here parses markdown bullets, every write goes through
 // rewriteObjectContent / createObject like any other edit.
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db, notes, tags as tagsTable } from "../../src/db/index";
+import { db, notes, noteTypes, tags as tagsTable } from "../../src/db/index";
 import { DAILY_TYPE_ID, MONTHLY_TYPE_ID } from "../../src/lib/objectTypes";
 import {
   closeTaskInMarkdown, countTasks, ensureSection, formatLogEntry, insertLogLine, listBullets, parseLogEntry, removeLastLine, type BulletKind,
@@ -69,16 +69,41 @@ async function pages(userId: string, typeId: string, where?: ReturnType<typeof s
 }
 
 /**
+ * The notes of a month dated on single days (as the Today page lists them),
+ * apart from the daily and monthly journal pages themselves.
+ */
+async function monthNotes(userId: string, ym: string) {
+  const rows = await db
+    .select({ ...pageCols, typeIcon: noteTypes.icon, typeColor: noteTypes.color, typeName: noteTypes.name })
+    .from(notes)
+    .leftJoin(noteTypes, eq(noteTypes.typeId, notes.noteTypeId))
+    .where(and(eq(notes.userId, userId), eq(notes.archived, false), eq(notes.period, "day"), sql`substr(${notes.date}, 1, 7) = ${ym}`));
+  return (rows as Array<Page & { typeIcon: string | null; typeColor: string | null; typeName: string | null }>)
+    .filter((r) => r.noteTypeId !== DAILY_TYPE_ID && r.noteTypeId !== MONTHLY_TYPE_ID)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
  * The month spread: the monthly log itself, and a calendar list built from
- * that month's daily notes (their events and task counts).
+ * that month's daily notes (their events and task counts) and the other notes
+ * written on each day.
  */
 export async function monthView(userId: string, ym: string) {
   const monthly = await findMonthlyNote(userId, ym);
   const dailies = await pages(userId, DAILY_TYPE_ID, sql`substr(${notes.date}, 1, 7) = ${ym}`);
   const byDay = new Map(dailies.map((d) => [d.date.slice(0, 10), d]));
+  const notesByDay = new Map<string, Array<{ note_id: string; slug: string | null; title: string; time: string | null; type_name: string | null; type_icon: string | null; type_color: string | null; locked: boolean }>>();
+  for (const n of await monthNotes(userId, ym)) {
+    const day = n.date.slice(0, 10);
+    const time = /T\d{2}:\d{2}/.test(n.date) && n.date.slice(11, 16) !== "00:00" ? n.date.slice(11, 16) : null;
+    const list = notesByDay.get(day) || [];
+    list.push({ note_id: n.noteId, slug: n.slug, title: n.title || "Adsız", time, type_name: n.typeName, type_icon: n.typeIcon, type_color: n.typeColor, locked: Boolean(n.isEncrypted) });
+    notesByDay.set(day, list);
+  }
   const days = monthDays(ym).map((day) => {
     const d = byDay.get(day);
-    if (!d) return { date: day, note_id: null, slug: null, events: [] as string[], open: 0, done: 0, entries: 0, locked: false };
+    const dayNotes = notesByDay.get(day) || [];
+    if (!d) return { date: day, note_id: null, slug: null, events: [] as string[], open: 0, done: 0, entries: 0, locked: false, notes: dayNotes };
     const content = readable(d);
     const bullets = listBullets(content);
     const tasks = countTasks(content);
@@ -91,6 +116,7 @@ export async function monthView(userId: string, ym: string) {
       done: tasks.done,
       entries: bullets.length,
       locked: Boolean(d.isEncrypted),
+      notes: dayNotes,
     };
   });
   return {
@@ -306,7 +332,7 @@ export async function journalIndex(userId: string) {
 
 /**
  * AI monthly review (Phase 2.5e). The counts are computed from the month's
- * daily notes, monthly log and habits; the model only writes the
+ * daily notes, the other notes of its days, the monthly log and habits; the model only writes the
  * narrative from numbered sources, and its [n] citations are validated.
  * Without a model the counts are returned on their own. Locked notes are
  * never read or sent.
@@ -314,13 +340,18 @@ export async function journalIndex(userId: string) {
 export async function monthlyReview(userId: string, month: string, today: string) {
   const dailies = await pages(userId, DAILY_TYPE_ID, sql`substr(${notes.date}, 1, 7) = ${month}`);
   const monthly = (await pages(userId, MONTHLY_TYPE_ID, sql`substr(${notes.date}, 1, 7) = ${month}`))[0];
+  const written = await monthNotes(userId, month);
   const all = [...dailies, ...(monthly ? [monthly] : [])].filter((p) => !p.isEncrypted);
-  const reviewPages: ReviewPage[] = all.map((p) => ({
-    note_id: p.noteId,
-    title: p.title,
-    date: p.noteTypeId === MONTHLY_TYPE_ID ? p.date.slice(0, 7) : p.date.slice(0, 10),
-    content: p.content || "",
-  }));
+  const reviewPages: ReviewPage[] = [
+    ...all.map((p) => ({
+      note_id: p.noteId,
+      title: p.title,
+      date: p.noteTypeId === MONTHLY_TYPE_ID ? p.date.slice(0, 7) : p.date.slice(0, 10),
+      content: p.content || "",
+    })),
+    // Other notes of the month count as written days; a locked one only as a day
+    ...written.map((p) => ({ note_id: p.noteId, title: p.title || "Adsız", date: p.date.slice(0, 10), content: p.isEncrypted ? "" : p.content || "", kind: "note" as const, locked: Boolean(p.isEncrypted) })),
+  ];
   const hm = await habitMonth(userId, month, today);
   const elapsed = month < today.slice(0, 7) ? hm.days.length : month === today.slice(0, 7) ? Number(today.slice(8, 10)) : 0;
   const habitStats = hm.habits.map((h) => ({ name: h.name, done: h.month_count, days: elapsed }));

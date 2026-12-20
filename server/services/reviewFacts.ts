@@ -2,6 +2,7 @@
 // journal pages and the numbered sources a model may cite. Everything here is
 // counted from note text; nothing is inferred.
 import { listBullets } from "../../src/lib/tasks";
+import { blokToPlainText, isBlokContent } from "../../src/lib/blokContent";
 
 export interface ReviewPage {
   note_id: string;
@@ -9,6 +10,10 @@ export interface ReviewPage {
   /** "YYYY-MM-DD" for a daily note, "YYYY-MM" for the monthly log. */
   date: string;
   content: string;
+  /** A note of the day other than the journal pages: counts as a written day even without bullets. */
+  kind?: "note";
+  /** Locked: counted, never read or cited. */
+  locked?: boolean;
 }
 
 export interface HabitStat {
@@ -19,6 +24,8 @@ export interface HabitStat {
 
 export interface ReviewFacts {
   days_logged: number;
+  /** Notes written on the month's days, apart from the journal pages. */
+  notes: number;
   entries: number;
   tasks: { done: number; open: number; migrated: number; scheduled: number; cancelled: number };
   events: number;
@@ -45,12 +52,14 @@ export function reviewFacts(pages: ReviewPage[], habits: HabitStat[] = []): Revi
   const tasks = { done: 0, open: 0, migrated: 0, scheduled: 0, cancelled: 0 };
   let events = 0;
   let entries = 0;
-  let days = 0;
+  const days = new Set<string>();
+  let notes = 0;
   const moved = new Map<string, { text: string; times: number }>();
   const tags = new Map<string, number>();
   for (const p of pages) {
-    const bullets = listBullets(p.content);
-    if (p.date.length === 10 && bullets.length > 0) days++;
+    if (p.kind === "note") notes++;
+    const bullets = p.locked ? [] : listBullets(p.content);
+    if (p.date.length === 10 && (bullets.length > 0 || p.kind === "note")) days.add(p.date);
     entries += bullets.length;
     for (const b of bullets) {
       if (b.kind === "event") events++;
@@ -67,7 +76,8 @@ export function reviewFacts(pages: ReviewPage[], habits: HabitStat[] = []): Revi
     }
   }
   return {
-    days_logged: days,
+    days_logged: days.size,
+    notes,
     entries,
     tasks,
     events,
@@ -86,26 +96,31 @@ export const REVIEW_SYSTEM = [
   "Kısa ve somut ol; toplam 250 kelimeyi geçme.",
 ].join(" ");
 
-/** Numbered sources: one per page that has bullets, lines kept short. */
+/** Plain text of a note, Blok JSON or Markdown. */
+const plainOf = (content: string) => (isBlokContent(content) ? blokToPlainText(content) : content).replace(/\s+/g, " ").trim();
+
+/** Numbered sources: one per page that has bullets (or text, for a note), lines kept short. */
 export function reviewSources(pages: ReviewPage[], maxChars = 900): Array<ReviewPage & { n: number; text: string }> {
   const out: Array<ReviewPage & { n: number; text: string }> = [];
   for (const p of [...pages].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (p.locked) continue;
     const lines = listBullets(p.content).map((b) => {
       const mark = b.kind === "event" ? "(etkinlik)" : b.kind === "note" ? "(not)" : `(görev: ${b.state === "open" ? "açık" : b.state === "done" ? "yapıldı" : b.state === "migrated" ? "taşındı" : b.state === "scheduled" ? "ileriye planlandı" : "iptal"})`;
       return `${mark} ${cleanText(b.text)}`;
     });
+    if (!lines.length && p.kind === "note") lines.push(`(not) ${plainOf(p.content) || "(boş)"}`);
     if (!lines.length) continue;
     let text = lines.join(" · ");
     if (text.length > maxChars) text = `${text.slice(0, maxChars)}…`;
     out.push({ ...p, n: out.length + 1, text });
   }
-  return out.slice(0, 40);
+  return out.slice(0, 60);
 }
 
 export function buildReviewPrompt(monthLabel: string, facts: ReviewFacts, sources: Array<{ n: number; title: string; text: string }>): string {
   const f = facts;
   const numbers = [
-    `Kayıt tutulan gün: ${f.days_logged}, toplam kayıt: ${f.entries}, etkinlik: ${f.events}`,
+    `Kayıt tutulan gün: ${f.days_logged}, yazılan not: ${f.notes}, toplam kayıt: ${f.entries}, etkinlik: ${f.events}`,
     `Görevler — yapıldı: ${f.tasks.done}, açık: ${f.tasks.open}, taşındı: ${f.tasks.migrated}, ileriye planlandı: ${f.tasks.scheduled}, iptal: ${f.tasks.cancelled}`,
     f.postponed.length ? `En az iki kez ertelenenler: ${f.postponed.map((p) => `"${p.text}" (${p.times} kez)`).join(", ")}` : "En az iki kez ertelenen görev yok.",
     f.habits.length ? `Alışkanlıklar: ${f.habits.map((h) => `${h.name} ${h.done}/${h.days} gün`).join(", ")}` : "",

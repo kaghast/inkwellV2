@@ -9,6 +9,7 @@ import QuickLog from "@/components/journal/QuickLog";
 import MigrationPanel from "@/components/journal/MigrationPanel";
 import ReflectionCard from "@/components/journal/ReflectionCard";
 import MonthReview from "@/components/journal/MonthReview";
+import TypeIcon from "@/components/TypeIcon";
 import { Button } from "@/components/ui/button";
 import api, { formatApiError } from "@/lib/api";
 import { addMonths, isMonthKey, monthLabel, MONTHLY_PROMPTS, WEEKDAY_SHORT, weekdayOf } from "@/lib/journal";
@@ -16,6 +17,8 @@ import { taskPatchBody, type TaskState } from "@/lib/tasks";
 import { JOURNAL_CHANGED, journalApi, notifyJournalChanged, objectPath, type MonthViewData } from "@/lib/workspaceApi";
 
 const pad = (n: number) => String(n).padStart(2, "0");
+/** Notes listed on one day of the calendar; the rest are on the day's page. */
+const DAY_NOTE_LIMIT = 5;
 const localDay = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /**
@@ -108,14 +111,33 @@ export default function MonthPage() {
                     <div className="min-w-0 flex-1 text-sm leading-6">
                       {d.locked ? (
                         <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Lock className="w-3 h-3" /> kilitli</span>
-                      ) : d.events.length > 0 ? (
+                      ) : (
                         d.events.map((e, i) => (
                           <div key={i} className="flex items-start gap-1.5">
                             <span className="mt-2 h-2 w-2 shrink-0 rounded-full border-2 border-[hsl(var(--accent-tag))]" aria-hidden />
                             <span className="break-words">{e}</span>
                           </div>
                         ))
-                      ) : null}
+                      )}
+                      {(d.notes || []).slice(0, DAY_NOTE_LIMIT).map((n) => (
+                        <Link
+                          key={n.note_id}
+                          to={objectPath(n)}
+                          className="group flex min-w-0 items-center gap-1.5 hover:text-primary"
+                          title={n.type_name || undefined}
+                          data-testid={`month-note-${n.note_id}`}
+                        >
+                          <TypeIcon icon={n.type_icon} color={n.type_color} className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate group-hover:underline">{n.title}</span>
+                          {n.locked && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" />}
+                          {n.time && <span className="ml-auto shrink-0 pl-2 font-mono text-[11px] text-muted-foreground">{n.time}</span>}
+                        </Link>
+                      ))}
+                      {(d.notes || []).length > DAY_NOTE_LIMIT && (
+                        <Link to={d.date === today ? "/" : `/today/${d.date}`} className="text-xs text-primary hover:underline" data-testid={`month-more-${d.date}`}>
+                          +{d.notes.length - DAY_NOTE_LIMIT} not daha
+                        </Link>
+                      )}
                     </div>
                     {(d.open > 0 || d.done > 0) && (
                       <span className="shrink-0 text-[11px] leading-6 text-muted-foreground" title={`${d.done} tamamlandı, ${d.open} açık`}>

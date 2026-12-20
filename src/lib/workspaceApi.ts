@@ -344,6 +344,8 @@ export interface MonthDay {
   done: number;
   entries: number;
   locked: boolean;
+  /** Notes written on this day, apart from the daily page. */
+  notes: Array<{ note_id: string; slug: string | null; title: string; time: string | null; type_name: string | null; type_icon: string | null; type_color: string | null; locked: boolean }>;
 }
 
 export interface MonthViewData {
@@ -450,6 +452,7 @@ export interface ReviewData {
   monthly_id: string | null;
   facts: {
     days_logged: number;
+    notes: number;
     entries: number;
     tasks: { done: number; open: number; migrated: number; scheduled: number; cancelled: number };
     events: number;

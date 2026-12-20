@@ -420,6 +420,21 @@ describe("monthly review facts", () => {
     assert.deepEqual(f.top_tags[0], { tag: "iş", count: 2 });
   });
 
+  test("other notes of a day count as written days and become sources", () => {
+    const notePages = [
+      ...pages,
+      { note_id: "n1", title: "Toplantı", date: "2026-11-09", content: "Bütçe konuşuldu", kind: "note" as const },
+      { note_id: "n2", title: "İkinci", date: "2026-11-09", content: "", kind: "note" as const },
+      { note_id: "n3", title: "Kilitli", date: "2026-11-10", content: "", kind: "note" as const, locked: true },
+    ];
+    const f = reviewFacts(notePages);
+    assert.equal(f.days_logged, 5, "two daily days + one for each note day, a day counted once");
+    assert.equal(f.notes, 3);
+    const src = reviewSources(notePages);
+    assert.match(src.find((s) => s.note_id === "n1")!.text, /\(not\) Bütçe konuşuldu/);
+    assert.ok(!src.some((s) => s.note_id === "n3"), "a locked note is never cited");
+  });
+
   test("sources skip empty pages and the prompt carries counts and sources", () => {
     const src = reviewSources(pages);
     assert.deepEqual(src.map((s) => s.note_id), ["m", "d1", "d2", "d3"], "sorted by date; the month key sorts before its days");

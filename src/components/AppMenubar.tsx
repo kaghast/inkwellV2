@@ -21,7 +21,6 @@ import {
   Home,
   Inbox as InboxIcon,
   Compass,
-  Briefcase,
   Share2,
   Layers,
   Search,
@@ -102,8 +101,8 @@ export default function AppMenubar({
     (a, b) => new Date(b.targetIso).getTime() - new Date(a.targetIso).getTime()
   );
 
-  // Grouped, collapsible navigation (see UX_REDESIGN_PLAN.md). Explore and
-  // Work open as flyouts so the rail stays short.
+  // Grouped, collapsible navigation (see UX_REDESIGN_PLAN.md). Groups open as
+  // flyouts so the rail stays short.
   type NavItem = { label: string; path: string; icon: any; testId: string; badge?: number; match?: (p: string) => boolean };
   const needsReview = inbox?.needs_review || 0;
   const primaryNav: NavItem[] = [
@@ -148,15 +147,10 @@ export default function AppMenubar({
         { label: "Yapay zeka ayarları", path: "/settings?tab=ai", icon: Settings, testId: "nav-ai-settings", match: () => false },
       ],
     },
-    {
-      label: "İş",
-      icon: Briefcase,
-      testId: "nav-work",
-      items: [
-        { label: "Kanban", path: "/kanban", icon: KanbanIcon, testId: "nav-kanban" },
-        { label: "Bugünün görevleri", path: "/", icon: CheckCheck, testId: "nav-work-today" },
-      ],
-    },
+  ];
+  // Last on the rail, after the groups
+  const trailingNav: NavItem[] = [
+    { label: "Kanban", path: "/kanban", icon: KanbanIcon, testId: "nav-kanban", match: (p) => p.startsWith("/kanban") },
   ];
   const isActive = (item: NavItem) => (item.match ? item.match(location.pathname) : location.pathname === item.path);
 
@@ -513,7 +507,7 @@ export default function AppMenubar({
             {primaryNav.map(railLink)}
             {groups.map((g) => {
               const Icon = g.icon;
-              const active = g.items.some((i) => i.testId !== "nav-work-today" && isActive(i));
+              const active = g.items.some(isActive);
               return (
                 <DropdownMenu key={g.testId}>
                   <DropdownMenuTrigger asChild>
@@ -544,6 +538,7 @@ export default function AppMenubar({
                 </DropdownMenu>
               );
             })}
+            {trailingNav.map(railLink)}
           </nav>
         </div>
 
@@ -644,7 +639,7 @@ export default function AppMenubar({
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-1">
-              {[{ label: "", items: primaryNav }, ...groups.map((g) => ({ label: g.label, items: g.items }))].map((sec, si) => (
+              {[{ label: "", items: primaryNav }, ...groups.map((g) => ({ label: g.label, items: g.items })), { label: "", items: trailingNav }].map((sec, si) => (
                 <div key={si} className="space-y-1">
                   {sec.label && <div className="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{sec.label}</div>}
                   {sec.items.map((item) => {
