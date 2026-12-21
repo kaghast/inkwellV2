@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { Pool } from 'pg';
 import { sql } from 'drizzle-orm';
 import * as schema from './schema';
+import { acquireDataDirLock } from './dataDirLock';
 
 declare global {
   var _postgresPool: Pool | undefined;
@@ -58,26 +59,78 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-export const getPgliteClient = () => {
-  if (!global._pgliteClient) {
-    const dataDir = process.env.DATA_DIR || path.resolve(process.cwd(), '.data');
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
-    }
-    const dbPath = path.resolve(dataDir, 'pgdb');
-    console.log(`[Database] Using persistent embedded PGlite storage at: ${dbPath}`);
-    global._pgliteClient = new PGlite(dbPath);
-  }
-  return global._pgliteClient;
-};
-
 export const pool = createPool();
+
+// The embedded database opens only once this process holds the data folder's
+// lock (see dataDirLock.ts): until then queries wait, and the server already
+// answers /api/health so a deploy can stop the previous container.
+type DatabaseState = { state: 'waiting' | 'ready' | 'failed'; reason?: string };
+let dbState: DatabaseState = pool ? { state: 'ready' } : { state: 'waiting' };
+let releaseLock: (() => void) | null = null;
+
+async function openPglite(): Promise<PGlite> {
+  const dataDir = process.env.DATA_DIR || path.resolve(process.cwd(), '.data');
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  const dbPath = path.resolve(dataDir, 'pgdb');
+  releaseLock = await acquireDataDirLock(dataDir);
+  console.log(`[Database] Using persistent embedded PGlite storage at: ${dbPath}`);
+  try {
+    const client = new PGlite(dbPath);
+    await client.waitReady;
+    await client.query('SELECT 1');
+    global._pgliteClient = client;
+    dbState = { state: 'ready' };
+    return client;
+  } catch (err: any) {
+    const reason = String(err?.message || err);
+    dbState = {
+      state: 'failed',
+      reason: /Aborted\(\)/.test(reason)
+        ? `Gömülü veritabanı (PGlite) açılamıyor, veri klasörü bozulmuş olabilir: ${dbPath} (${reason})`
+        : `Gömülü veritabanı açılamadı: ${reason}`,
+    };
+    console.error(`[Database] ${dbState.reason}`);
+    throw err;
+  }
+}
+
+const pgliteReady: Promise<PGlite> | null = pool ? null : openPglite();
+pgliteReady?.catch(() => undefined);
+
+/** Resolves when the database can be used (rejects if it cannot be opened). */
+export const databaseReady: Promise<void> = pgliteReady ? pgliteReady.then(() => undefined) : Promise.resolve();
+databaseReady.catch(() => undefined);
+
+export const databaseState = (): DatabaseState => ({ ...dbState });
+
+/** Stand-in for the PGlite client: every call waits until the real one is open. */
+const lazyPglite = {
+  query: async (...args: any[]) => (await pgliteReady!).query(...(args as [any, any?, any?])),
+  exec: async (...args: any[]) => (await pgliteReady!).exec(...(args as [any, any?])),
+  transaction: async (fn: any) => (await pgliteReady!).transaction(fn),
+} as unknown as PGlite;
+
+export const getPgliteClient = () => lazyPglite;
+
+/** Closes the embedded database and frees its lock (on shutdown). */
+export async function closeDatabase() {
+  try {
+    if (global._pgliteClient) await global._pgliteClient.close();
+  } catch {
+    // Closing is best effort
+  }
+  releaseLock?.();
+  releaseLock = null;
+}
 
 export const db: any = pool
   ? drizzlePg(pool, { schema })
-  : drizzlePglite(getPgliteClient(), { schema });
+  : drizzlePglite(lazyPglite, { schema });
 
 export async function initDatabaseSchema() {
+  await databaseReady;
   const ddl = `
     CREATE TABLE IF NOT EXISTS users (
       user_id TEXT PRIMARY KEY,

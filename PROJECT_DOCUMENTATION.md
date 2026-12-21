@@ -643,6 +643,7 @@ CMD ["npm", "start"]
 ### Ortam Değişkenleri (Environment Variables)
 - `PORT`: Sunucu çalışma portu (Varsayılan: `3000`).
 - `DATA_DIR`: Kalıcı dosya ve PGlite veritabanı depolama dizini (Varsayılan: `/data`).
+  - **PGlite tek süreçlidir:** Aynı veri klasörünü iki sunucu aynı anda açarsa veritabanı bozulur (yeni konteyner eskisi kapanmadan başlatılan yayınlarda olur). Bu yüzden sunucu klasöre `inkwell-db.lock` kilidini koyar ve 5 sn'de bir tazeler; yeni sunucu eskisi kapanana (SIGTERM ile kilidi bırakır) ya da kilit 45 sn tazelenmeyene kadar veritabanını açmaz. Beklerken `/api/health` `200 {"status":"starting"}` döner (yayın eski konteyneri kapatabilsin), diğer API çağrıları `503` alır. Veritabanı açılamazsa `/api/health` `503` ile nedenini yazar. Birden fazla kopya ya da kesintisiz yayın gerekiyorsa `DATABASE_URL` ile ayrı bir PostgreSQL kullanın.
 - `DATABASE_URL`: Harici PostgreSQL bağlantı adresi (`postgresql://user:pass@host:5432/db`).
 - `JWT_SECRET`: Güvenli oturum token imzalama anahtarı.
 - `GOOGLE_MAPS_PLATFORM_KEY`: Google Haritalar anahtarı (Maps JavaScript API ve yer araması için Geocoding API açık olmalı; anahtarı site adresiyle sınırlayın). Derlemede ya da çalışırken verilebilir. Yoksa haritalar yalnızca bakmak için gömülü Google haritası olarak açılır.

@@ -477,12 +477,29 @@ export async function runOnce(id: string, fn: () => Promise<void>) {
   console.log(`[Migrations] applied ${id}`);
 }
 
+/** Steps that failed on the last run, with the reason (shown by /api/health). */
+let failed: Array<{ id: string; error: string }> = [];
+export const failedMigrations = () => failed.slice();
+
+/**
+ * Runs every DDL step. A failing step is logged and skipped, and the steps
+ * after it still run: one bad statement must not leave later columns (say
+ * users.is_admin, which sign-in reads) missing.
+ */
 export async function runMigrations() {
+  const now: Array<{ id: string; error: string }> = [];
   for (const step of DDL_STEPS) {
-    for (const s of step.statements) {
-      await exec(s);
+    try {
+      for (const s of step.statements) {
+        await exec(s);
+      }
+      await markMigration(step.id);
+    } catch (err: any) {
+      const error = String(err?.cause?.message || err?.message || err);
+      now.push({ id: step.id, error });
+      console.error(`[Migrations] step ${step.id} failed: ${error}`);
     }
-    await markMigration(step.id);
   }
+  failed = now;
   await seedSystemTypes();
 }

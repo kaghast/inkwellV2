@@ -18,7 +18,7 @@ import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
 import { eq, and, or, desc, sql } from "drizzle-orm";
 import type { DriveFileRef } from "./src/db/schema";
-import { db, pool, initDatabaseSchema, users, notes, tags, people, locations, categories, itemGroups, reminders, files, noteTypes, kanbanColumns, noteVersions, stickers, phrases, areas, googleIntegrations } from "./src/db/index";
+import { db, pool, initDatabaseSchema, databaseState, closeDatabase, users, notes, tags, people, locations, categories, itemGroups, reminders, files, noteTypes, kanbanColumns, noteVersions, stickers, phrases, areas, googleIntegrations } from "./src/db/index";
 import { generateTextEmbedding } from "./src/lib/embeddings";
 import { normalizePeriod, periodEnd, periodStart, type NotePeriod } from "./src/lib/period";
 import { setTaskStateInMarkdown, countTasks, TASK_STATES, type TaskState } from "./src/lib/tasks";
@@ -27,7 +27,7 @@ import {
   syncReminders, saveNoteVersion, todayIso, nowDatetimeIso, normalizeDateToIso, dateForPeriod,
   sanitizeDriveFiles, extractNoteDates, slugify, generateSlugForNote, touchUpdatedAt,
 } from "./server/services/notesCore";
-import { runMigrations, runOnce } from "./src/db/migrations";
+import { failedMigrations, runMigrations, runOnce } from "./src/db/migrations";
 import { initPgvector } from "./server/services/vectorStore";
 import { createWorkspaceRouter } from "./server/http/workspaceRoutes";
 import { migrateTimelogDurationsToDates, migrateTimelogTagsToNotes, retireCollectionNoteType, timelogReport } from "./server/services/reports";
@@ -59,6 +59,7 @@ import {
   resolveGoogleRedirectUri,
   dedupeOAuthExchange,
   formatGoogleOAuthError,
+  describeError,
   verifyFirebaseIdToken,
 } from "./server/services/googleAuth";
 import {
@@ -177,6 +178,14 @@ app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   next();
+});
+
+// Until the database is open and migrated, API calls get 503 (health excepted)
+let appReady = false;
+app.use((req, res, next) => {
+  if (appReady || !req.path.startsWith("/api/") || /^\/api\/health\/?$/.test(req.path)) return next();
+  res.setHeader("Retry-After", "5");
+  res.status(503).json({ detail: "Sunucu başlatılıyor, birkaç saniye sonra tekrar deneyin" });
 });
 
 app.use(express.json({ limit: "25mb" }));
@@ -922,8 +931,8 @@ api.post("/auth/register", async (req, res) => {
     };
     return res.json(userOut);
   } catch (err: any) {
-    console.error("Registration error:", err);
-    return res.status(500).json({ detail: "Kayıt işlemi başarısız oldu", error: err.message });
+    console.error("Registration error:", describeError(err), err);
+    return res.status(500).json({ detail: "Kayıt işlemi başarısız oldu", error: describeError(err) });
   }
 });
 
@@ -970,8 +979,8 @@ api.post("/auth/login", async (req, res) => {
     };
     return res.json(userOut);
   } catch (err: any) {
-    console.error("Login error:", err);
-    return res.status(500).json({ detail: "Giriş başarısız", error: err.message });
+    console.error("Login error:", describeError(err), err);
+    return res.status(500).json({ detail: "Giriş başarısız", error: describeError(err) });
   }
 });
 
@@ -1058,7 +1067,8 @@ api.post("/auth/google/session", async (req, res) => {
       access_token: accessToken,
     });
   } catch (err: any) {
-    return res.status(500).json({ detail: "Google session creation failed", error: err.message });
+    console.error("Google session error:", describeError(err), err);
+    return res.status(500).json({ detail: "Google oturumu açılamadı", error: describeError(err) });
   }
 });
 
@@ -1334,7 +1344,7 @@ async function handleGoogleOAuthCallback(req: Request, res: Response) {
       return renderOAuthCallbackError(res, err.message, 403);
     }
     const g = err?.response?.data || {};
-    console.error("Google OAuth token exchange error:", g.error ? g : err?.message, "redirect_uri:", redirectUri);
+    console.error("Google OAuth callback error:", g.error ? g : describeError(err), "redirect_uri:", redirectUri);
     const errMsg = formatGoogleOAuthError(err, redirectUri);
     return renderOAuthCallbackError(res, errMsg);
   }
@@ -5037,13 +5047,33 @@ api.post("/reminders/:reminder_id/fire", authMiddleware, async (req: AuthRequest
   }
 });
 
-app.get("/health", (_req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
-});
-
-app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
-});
+/**
+ * Health: the server answers and can read the users table with every column
+ * the code expects (sign-in reads it). A failing database makes this 503, so
+ * a deploy is not switched over to a container that cannot sign anyone in,
+ * and the reason is shown here and in the log.
+ */
+async function healthCheck(_req: Request, res: Response) {
+  const timestamp = new Date().toISOString();
+  const dbState = databaseState();
+  if (dbState.state === "failed") {
+    return res.status(503).json({ status: "error", timestamp, database: dbState.reason });
+  }
+  // Starting (maybe waiting for the previous server to let go of the
+  // database): healthy, so a deploy goes on and stops the previous server
+  if (!appReady) return res.json({ status: "starting", timestamp, database: dbState.state });
+  try {
+    await db.select().from(users).limit(1);
+    const failed = failedMigrations();
+    res.json({ status: "ok", timestamp, ...(failed.length ? { migrations_failed: failed } : {}) });
+  } catch (err) {
+    const reason = describeError(err);
+    console.error("[Health] database check failed:", reason);
+    res.status(503).json({ status: "error", timestamp, database: reason, migrations_failed: failedMigrations() });
+  }
+}
+app.get("/health", healthCheck);
+app.get("/api/health", healthCheck);
 
 app.use("/api", api);
 
@@ -5051,6 +5081,44 @@ app.use("/api", api);
 // Production / Dev Server setup
 // ---------------------------------------------------------------------------
 async function startServer() {
+  // The web app and /api/health answer at once; other API calls wait for the
+  // database (see the readiness gate above), which may first wait for a
+  // previous server to let go of it.
+  if (isProduction) {
+    const distPath = path.resolve(__dirname, "dist");
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          const name = path.basename(filePath);
+          if (name === "sw.js" || name === "index.html" || name === "manifest.webmanifest" || name === "offline.html") {
+            // Always revalidate: a stale worker or shell would pin users to an old release
+            res.setHeader("Cache-Control", "no-cache");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+          if (name === "manifest.webmanifest") res.setHeader("Content-Type", "application/manifest+json");
+        },
+      })
+    );
+    app.get("*", (req, res, next) => {
+      if (req.path.startsWith("/api/")) {
+        return next();
+      }
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(path.resolve(distPath, "index.html"));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, HOST, () => {
+    console.log(`Server listening on http://${HOST}:${PORT}`);
+  });
+
   try {
     await initDatabaseSchema();
     // Must run before any Drizzle insert: inserts name every schema column.
@@ -5103,39 +5171,20 @@ async function startServer() {
     console.error("[Migrations] failed:", err);
   }
 
-  if (isProduction) {
-    const distPath = path.resolve(__dirname, "dist");
-    app.use(
-      express.static(distPath, {
-        setHeaders: (res, filePath) => {
-          const name = path.basename(filePath);
-          if (name === "sw.js" || name === "index.html" || name === "manifest.webmanifest" || name === "offline.html") {
-            // Always revalidate: a stale worker or shell would pin users to an old release
-            res.setHeader("Cache-Control", "no-cache");
-          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
-            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-          }
-          if (name === "manifest.webmanifest") res.setHeader("Content-Type", "application/manifest+json");
-        },
-      })
-    );
-    app.get("*", (req, res, next) => {
-      if (req.path.startsWith("/api/")) {
-        return next();
-      }
-      res.setHeader("Cache-Control", "no-cache");
-      res.sendFile(path.resolve(distPath, "index.html"));
-    });
-  } else {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  }
+  appReady = true;
+  console.log("[Server] ready");
+}
 
-  app.listen(PORT, HOST, () => {
-    console.log(`Server listening on http://${HOST}:${PORT}`);
+// Docker stops a container with SIGTERM: close the database cleanly and free
+// its lock, so the next server can open it at once
+let stopping = false;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[Server] ${signal}: closing the database`);
+    setTimeout(() => process.exit(0), 8000).unref();
+    closeDatabase().finally(() => process.exit(0));
   });
 }
 

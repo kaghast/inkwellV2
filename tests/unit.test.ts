@@ -779,10 +779,55 @@ import {
   resolveGoogleRedirectUri,
   dedupeOAuthExchange,
   formatGoogleOAuthError,
+  describeError,
   verifyFirebaseIdToken,
 } from "../server/services/googleAuth";
 
+describe("embedded database lock", () => {
+  test("a second server waits until the first lets go; a dead holder's lock is taken over", async () => {
+    const { acquireDataDirLock, LOCK_FILE } = await import("../src/db/dataDirLock");
+    const fs = await import("fs");
+    const os = await import("os");
+    const path = await import("path");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inkwell-lock-"));
+    const fast = { staleMs: 1500, heartbeatMs: 200, pollMs: 50, log: () => undefined };
+    const releaseA = await acquireDataDirLock(dir, fast);
+    let bGot = false;
+    const b = acquireDataDirLock(dir, fast).then((rel) => ((bGot = true), rel));
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(bGot, false, "B waits while A holds the lock and keeps it fresh");
+    releaseA();
+    const releaseB = await b;
+    assert.equal(bGot, true);
+    releaseB();
+    assert.equal(fs.existsSync(path.join(dir, LOCK_FILE)), false, "released lock file is removed");
+
+    // A crashed holder: its lock is old and never refreshed
+    fs.writeFileSync(path.join(dir, LOCK_FILE), JSON.stringify({ owner: "dead", host: "x", pid: 1, beat: Date.now() - 5000 }));
+    const releaseC = await acquireDataDirLock(dir, fast);
+    assert.notEqual(JSON.parse(fs.readFileSync(path.join(dir, LOCK_FILE), "utf8")).owner, "dead");
+    releaseC();
+    await assert.rejects(
+      (async () => {
+        fs.writeFileSync(path.join(dir, LOCK_FILE), JSON.stringify({ owner: "live", host: "x", pid: 1, beat: Date.now() + 60000 }));
+        await acquireDataDirLock(dir, { ...fast, timeoutMs: 300 });
+      })(),
+      /başka bir sunucuda açık/
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("google auth helpers", () => {
+  test("a failed query is described by its cause, not its SQL", () => {
+    const err = Object.assign(new Error('Failed query: select "user_id" from "users" where "users"."email" = $1\nparams: a@b.c'), {
+      cause: Object.assign(new Error('column "is_admin" does not exist'), { code: "42703" }),
+    });
+    assert.equal(describeError(err), 'Veritabanı hatası: column "is_admin" does not exist [42703]');
+    assert.doesNotMatch(formatGoogleOAuthError(err), /a@b\.c|select/, "no query text or e-mail in the message");
+    assert.equal(describeError(new Error("Başka bir hata")), "Başka bir hata");
+  });
+
   test("cleanEnv trims whitespace and matching quotes", () => {
     assert.equal(cleanEnv('  "abc-123.apps.googleusercontent.com"  '), "abc-123.apps.googleusercontent.com");
     assert.equal(cleanEnv("'secret-val'"), "secret-val");

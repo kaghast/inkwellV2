@@ -176,6 +176,23 @@ export function dedupeOAuthExchange<T>(
 }
 
 /** Translates Google OAuth 2.0 errors into actionable Turkish diagnostics. */
+/**
+ * The reason behind an error, for people. A failed database query is reported
+ * by its cause ("column ... does not exist", "connect ECONNREFUSED ...")
+ * instead of the query text, which says nothing about why it failed.
+ */
+export function describeError(err: any): string {
+  const msg = String(err?.message || err || "").trim();
+  if (/^Failed query:/i.test(msg)) {
+    const cause = err?.cause;
+    const why = String(cause?.message || cause || "").trim();
+    const code = cause?.code ? ` [${cause.code}]` : "";
+    if (/Aborted\(\)/.test(why)) return `Veritabanı hatası: gömülü veritabanı (PGlite) açılamıyor, veri klasörü bozulmuş olabilir (${why})`;
+    return why ? `Veritabanı hatası: ${why}${code}` : "Veritabanı sorgusu başarısız oldu (ayrıntı yok)";
+  }
+  return msg || "Beklenmeyen bir hata oluştu";
+}
+
 export function formatGoogleOAuthError(err: any, redirectUri?: string): string {
   const g = err?.response?.data || {};
   const code = String(g.error || "").trim();
@@ -198,7 +215,7 @@ export function formatGoogleOAuthError(err: any, redirectUri?: string): string {
       if (code) {
         return `Google: ${code}${desc && desc !== code ? ` (${desc})` : ""}`;
       }
-      return err?.message || "Google ile giriş sırasında beklenmeyen bir hata oluştu";
+      return err?.message ? describeError(err) : "Google ile giriş sırasında beklenmeyen bir hata oluştu";
   }
 }
 
