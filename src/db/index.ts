@@ -96,7 +96,14 @@ async function openPglite(): Promise<PGlite> {
   }
 }
 
-const pgliteReady: Promise<PGlite> | null = pool ? null : openPglite();
+// Maintenance: the server starts but never opens the embedded database, so a
+// repair script can work on its folder (see scripts/pglite-resetwal.mjs)
+const maintenance = process.env.INKWELL_DB_MAINTENANCE === '1';
+if (maintenance && !pool) {
+  dbState = { state: 'waiting', reason: 'Bakım modu (INKWELL_DB_MAINTENANCE=1): veritabanı açılmadı' };
+  console.log(`[Database] ${dbState.reason}`);
+}
+const pgliteReady: Promise<PGlite> | null = pool ? null : maintenance ? new Promise<PGlite>(() => undefined) : openPglite();
 pgliteReady?.catch(() => undefined);
 
 /** Resolves when the database can be used (rejects if it cannot be opened). */

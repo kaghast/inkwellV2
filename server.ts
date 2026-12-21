@@ -5061,7 +5061,7 @@ async function healthCheck(_req: Request, res: Response) {
   }
   // Starting (maybe waiting for the previous server to let go of the
   // database): healthy, so a deploy goes on and stops the previous server
-  if (!appReady) return res.json({ status: "starting", timestamp, database: dbState.state });
+  if (!appReady) return res.json({ status: "starting", timestamp, database: dbState.reason || dbState.state });
   try {
     await db.select().from(users).limit(1);
     const failed = failedMigrations();
